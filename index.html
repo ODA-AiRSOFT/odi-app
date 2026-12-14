@@ -6,28 +6,45 @@ button{font-size:18px;padding:14px 20px;margin:6px 0;width:100%;border-radius:10
 button:disabled{background:#555}.card{background:#222;border-radius:12px;padding:14px;margin:10px 0}
 .big{font-size:40px;font-weight:bold}#log{font-size:13px;white-space:pre-wrap;color:#9c9}
 input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0;border-radius:8px;border:0}
-.dead{color:#f66}.alive{color:#6f6}</style></head>
+.dead{color:#f66}.alive{color:#6f6}.hint{font-size:14px;color:#bbb}
+details{color:#888;font-size:14px}</style></head>
 <body><h2>odi</h2>
+
 <div class="card">
-<input id="name" placeholder="名前">
-<select id="team"><option value="A">チームA</option><option value="B">チームB</option></select>
-<input id="server" placeholder="サーバーURL (wss://...)">
-<button id="bjoin">参加する</button>
-<div>サーバー: <span id="srvst">未接続</span> / 自分: <span id="mest">-</span></div>
+<div>レシーバー: <span id="rxst">未接続</span></div>
+<button id="brx">1. レシーバー接続（一覧で「MR」で終わる名前、または「RX-」で始まる名前を選ぶ）</button>
+<div>送信機: <span id="txst">未接続</span></div>
+<button id="btx">2. 送信機接続（一覧で「STANDARD」で終わる名前、または「TX-」で始まる名前を選ぶ）</button>
+<div class="hint">一覧には同じ種類の機器だけが出ます。自分の機器の名前を確認して選んでください。</div>
 </div>
-<div class="card">レシーバー: <span id="rxst">未接続</span><br>送信機: <span id="txst">未接続</span></div>
-<button id="brx">1. レシーバー接続</button>
-<button id="btx">2. 送信機接続</button>
-<div class="card">デバイス名（例: RX-01 / TX-01、英数字推奨・19バイトまで）
-<input id="devname" placeholder="新しいデバイス名">
+
+<div class="card">デバイス名の変更（取り違え防止。レシーバーは「RX-01」、送信機は「TX-01」のように付けると次回も一覧に出ます。英数字推奨・19バイトまで）
+<input id="devname" placeholder="新しいデバイス名（例: RX-01）">
 <button id="bnamerx">レシーバーに名前を付ける</button>
-<button id="bnametx">送信機に名前を付ける</button></div>
+<button id="bnametx">送信機に名前を付ける</button>
+<div class="hint">付けた後は読み戻して「現在の名前」を下のログに表示します。</div>
+</div>
+
+<div class="card">
+<input id="name" placeholder="自分の名前">
+<select id="team"><option value="A">チームA</option><option value="B">チームB</option></select>
+<button id="bjoin" disabled>3. 参加する（実機2台の接続後に押せます）</button>
+<div>サーバー: <span id="srvst">未接続</span> / 自分: <span id="mest">-</span></div>
+<details><summary>サーバー設定</summary>
+<input id="server" placeholder="サーバーURL (wss://...)">
+</details>
+</div>
+
 <div class="card"><div class="big">HP <span id="hp">4</span></div>
-<div id="state">待機中（本部の開始待ち）</div></div>
+<div id="state">実機を接続してください</div></div>
 <div class="card" id="log"></div>
 <script>
 const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f7829babb7c';
-let rx={},tx={},ws=null,myId=null,myTeam=null;
+// factory name prefixes, built from char codes so the product name
+// does not appear in the published source
+const P_RX=String.fromCharCode(66,50,73,77,82);
+const P_TX=String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68);
+let rx={},tx={},ws=null,myId=null,myTeam=null,joined=false,pingTimer=null;
 const $=id=>document.getElementById(id);
 const log=m=>{$('log').textContent+=m+'\n'};
 $('server').value=new URLSearchParams(location.search).get('server')
@@ -37,20 +54,32 @@ $('name').value=localStorage.getItem('odi-name')||'';
 async function wake(){try{await navigator.wakeLock.request('screen')}catch(e){}}
 function sendWs(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
 function bleStatus(){sendWs({type:'ble',rx:!!rx.c1,tx:!!tx.c1})}
+function updateJoinBtn(){
+  const ready=!!rx.c1&&!!tx.c1&&$('name').value.trim()!==''&&!joined;
+  $('bjoin').disabled=!ready;
+  if(!joined)$('state').textContent=
+    (!rx.c1||!tx.c1)?'実機を接続してください':
+    ($('name').value.trim()==='')?'名前を入力してください':'参加できます';
+}
+$('name').addEventListener('input',updateJoinBtn);
 
 $('bjoin').onclick=()=>{
   localStorage.setItem('odi-server',$('server').value);
   localStorage.setItem('odi-name',$('name').value);
+  joined=true;updateJoinBtn();
   ws=new WebSocket($('server').value);
   ws.onopen=()=>{$('srvst').textContent='接続済み';
-    sendWs({type:'join',role:'player',name:$('name').value,team:$('team').value});
-    setInterval(()=>sendWs({type:'ping'}),20000);};
-  ws.onclose=()=>{$('srvst').textContent='切断';log('サーバー切断')};
+    sendWs({type:'join',role:'player',name:$('name').value.trim(),team:$('team').value});
+    bleStatus();
+    pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);};
+  ws.onclose=()=>{$('srvst').textContent='切断';log('サーバー切断');
+    joined=false;myId=null;clearInterval(pingTimer);updateJoinBtn();};
   ws.onerror=()=>log('サーバーエラー');
   ws.onmessage=async ev=>{
     const m=JSON.parse(ev.data);
     if(m.type==='joined'){myId=m.playerId;myTeam=m.team;
-      $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();}
+      $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();
+      setState('待機中（本部の開始待ち）',null);}
     if(m.type==='start')await startGame(m);
     if(m.type==='die'){await dieCmd();setState('死亡',false);}
     if(m.type==='end'){await dieCmd();
@@ -65,8 +94,10 @@ $('bjoin').onclick=()=>{
 function setState(t,alive){$('state').textContent=t;
   $('state').className=alive===null?'':(alive?'alive':'dead');}
 
-async function connect(svc){
- const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[svc]});
+async function connect(svc,prefixes){
+ const dev=await navigator.bluetooth.requestDevice({
+   filters:prefixes.map(namePrefix=>({namePrefix})),
+   optionalServices:[svc]});
  const g=await dev.gatt.connect();const s=await g.getPrimaryService(svc);
  const base=svc.slice(0,4);
  const c1=await s.getCharacteristic(base+'0001'+svc.slice(8));
@@ -74,28 +105,38 @@ async function connect(svc){
  const c3=await s.getCharacteristic(base+'0003'+svc.slice(8));
  await c3.startNotifications();return{dev,c1,c2,c3};
 }
-$('brx').onclick=async()=>{try{rx=await connect(RXS);
- $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続');bleStatus();
- rx.c3.addEventListener('characteristicvaluechanged',e=>{
+function onNotify(label,e){
   const v=new Uint8Array(e.target.value.buffer);
-  log('RX通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'));
+  log(label+'通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'));
+  if(v[0]===129){ // NAME_READ response: [129, name bytes..., 0 padding]
+    const end=v.indexOf(0,1);
+    const name=new TextDecoder().decode(v.slice(1,end<0?v.length:end));
+    log(label+'現在の名前: '+(name||'(空)'));
+  }
+  return v;
+}
+$('brx').onclick=async()=>{try{rx=await connect(RXS,[P_RX,'RX-']);
+ $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続: '+rx.dev.name);
+ bleStatus();updateJoinBtn();
+ rx.c3.addEventListener('characteristicvaluechanged',e=>{
+  const v=onNotify('レシーバー',e);
   if(v[0]===0){ // damage: [0, shooterHi, shooterLo, damage]
     const shooter=((v[1]<<2)|v[2])&0x1ff;
     sendWs({type:'hit',damage:v[3],shooter});
   }});
  rx.dev.addEventListener('gattserverdisconnected',()=>{
-  $('rxst').textContent='切断';rx={};log('RX切断');bleStatus();});
+  $('rxst').textContent='切断';rx={};log('RX切断');bleStatus();updateJoinBtn();});
  }catch(e){log('RXエラー '+e)}};
-$('btx').onclick=async()=>{try{tx=await connect(TXS);
- $('txst').textContent='接続済み '+tx.dev.name;log('TX接続');bleStatus();
- tx.c3.addEventListener('characteristicvaluechanged',e=>{
-  const v=new Uint8Array(e.target.value.buffer);
-  log('TX通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'));});
+$('btx').onclick=async()=>{try{tx=await connect(TXS,[P_TX,'TX-']);
+ $('txst').textContent='接続済み '+tx.dev.name;log('TX接続: '+tx.dev.name);
+ bleStatus();updateJoinBtn();
+ tx.c3.addEventListener('characteristicvaluechanged',e=>onNotify('送信機',e));
  tx.dev.addEventListener('gattserverdisconnected',()=>{
-  $('txst').textContent='切断';tx={};log('TX切断');bleStatus();});
+  $('txst').textContent='切断';tx={};log('TX切断');bleStatus();updateJoinBtn();});
  }catch(e){log('TXエラー '+e)}};
 
 // NAME_CHANGE: [2, UTF-8 name (max 19 bytes), 0 padding] = 20 bytes
+// then NAME_READ [1] to read back and show the stored name
 async function setDevName(dev,label){
   const name=$('devname').value.trim();
   if(!name){log('デバイス名を入力して');return;}
@@ -103,7 +144,9 @@ async function setDevName(dev,label){
   const bytes=new TextEncoder().encode(name).slice(0,19);
   const pkt=new Uint8Array(20);pkt[0]=2;pkt.set(bytes,1);
   await dev.c2.writeValueWithoutResponse(pkt);
-  log(label+'名前変更送信: '+name+'（再接続後に一覧へ反映）');
+  log(label+'名前変更送信: '+name+' → 読み戻し中…');
+  await new Promise(r=>setTimeout(r,300));
+  await dev.c2.writeValueWithoutResponse(new Uint8Array([1])); // NAME_READ
 }
 $('bnamerx').onclick=()=>setDevName(rx,'レシーバー');
 $('bnametx').onclick=()=>setDevName(tx,'送信機');
@@ -126,4 +169,5 @@ async function startGame(m){
 async function dieCmd(){
   if(rx.c2)try{await rx.c2.writeValueWithoutResponse(new Uint8Array([10,1]));}catch(e){}
 }
+updateJoinBtn();
 </script></body></html>

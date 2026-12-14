@@ -6,12 +6,17 @@ button{font-size:18px;padding:14px 20px;margin:6px 4px;border-radius:10px;border
 button.end{background:#a33}.card{background:#222;border-radius:12px;padding:14px;margin:10px 0}
 table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #444;text-align:left}
 input{font-size:16px;padding:10px;width:70%;border-radius:8px;border:0}
-.dead{color:#f66}.off{color:#888}</style></head>
+.dead{color:#f66}.off{color:#888}
+#srvbig{font-size:28px;font-weight:bold}
+details{color:#888;font-size:14px}</style></head>
 <body><h2>odi 本部</h2>
 <div class="card">
+<div id="srvbig">● 接続中…</div>
+<div>状態: <span id="phase">-</span></div>
+<details><summary>サーバー設定</summary>
 <input id="server" placeholder="サーバーURL (wss://...)">
-<button id="bconn">接続</button>
-<div>サーバー: <span id="srvst">未接続</span> / 状態: <span id="phase">-</span></div>
+<button id="bconn">再接続</button>
+</details>
 </div>
 <div class="card">
 <button id="bstart">ゲーム開始</button>
@@ -23,18 +28,28 @@ input{font-size:16px;padding:10px;width:70%;border-radius:8px;border:0}
 <tbody id="rows"></tbody></table></div>
 <script>
 const $=id=>document.getElementById(id);
-let ws=null;
+let ws=null,pingTimer=null,reconnectTimer=null;
 $('server').value=new URLSearchParams(location.search).get('server')
   ||localStorage.getItem('odi-server')
   ||(location.hostname==='localhost'?'ws://localhost:8787/ws':'wss://odi-server.oda-airsoft.workers.dev/ws');
 function sendWs(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
-$('bconn').onclick=()=>{
+function setStatus(text,color){
+  $('srvbig').textContent=text;$('srvbig').style.color=color;
+}
+function connect(){
+  clearTimeout(reconnectTimer);
+  if(ws){ws.onclose=null;try{ws.close();}catch(e){}}
+  clearInterval(pingTimer);
   localStorage.setItem('odi-server',$('server').value);
+  setStatus('● 接続中…','#fc6');
   ws=new WebSocket($('server').value);
-  ws.onopen=()=>{$('srvst').textContent='接続済み';
+  ws.onopen=()=>{setStatus('● サーバー接続済み','#6f6');
     sendWs({type:'join',role:'hq'});
-    setInterval(()=>sendWs({type:'ping'}),20000);};
-  ws.onclose=()=>$('srvst').textContent='切断';
+    pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);};
+  ws.onclose=()=>{setStatus('● 切断（自動で再接続します）','#f66');
+    clearInterval(pingTimer);
+    reconnectTimer=setTimeout(connect,3000);};
+  ws.onerror=()=>{try{ws.close();}catch(e){}};
   ws.onmessage=ev=>{
     const m=JSON.parse(ev.data);
     if(m.type!=='state')return;
@@ -52,7 +67,9 @@ $('bconn').onclick=()=>{
         <td>${p.online?'接続中':'切断'}</td>
         <td>受信機${p.bleRx?'○':'×'} 送信機${p.bleTx?'○':'×'}</td></tr>`).join('');
   };
-};
+}
+$('bconn').onclick=connect;
 $('bstart').onclick=()=>sendWs({type:'start'});
 $('bend').onclick=()=>sendWs({type:'end'});
+connect(); // auto-connect on page load
 </script></body></html>
