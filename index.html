@@ -1,22 +1,70 @@
 <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>odi 試作</title>
+<title>odi</title>
 <style>body{font-family:sans-serif;margin:16px;background:#111;color:#eee}
 button{font-size:18px;padding:14px 20px;margin:6px 0;width:100%;border-radius:10px;border:0;background:#2a7;color:#fff}
 button:disabled{background:#555}.card{background:#222;border-radius:12px;padding:14px;margin:10px 0}
-.big{font-size:40px;font-weight:bold}#log{font-size:13px;white-space:pre-wrap;color:#9c9}</style></head>
-<body><h2>odi 試作（1人分）</h2>
-<div class="card">レシーバー: <span id="rxst">未接続</span><br>STANDARD: <span id="txst">未接続</span></div>
+.big{font-size:40px;font-weight:bold}#log{font-size:13px;white-space:pre-wrap;color:#9c9}
+input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0;border-radius:8px;border:0}
+.dead{color:#f66}.alive{color:#6f6}</style></head>
+<body><h2>odi</h2>
+<div class="card">
+<input id="name" placeholder="名前">
+<select id="team"><option value="A">チームA</option><option value="B">チームB</option></select>
+<input id="server" placeholder="サーバーURL (wss://...)">
+<button id="bjoin">参加する</button>
+<div>サーバー: <span id="srvst">未接続</span> / 自分: <span id="mest">-</span></div>
+</div>
+<div class="card">レシーバー: <span id="rxst">未接続</span><br>送信機: <span id="txst">未接続</span></div>
 <button id="brx">1. レシーバー接続</button>
-<button id="btx">2. STANDARD接続</button>
-<button id="bstart" disabled>3. ゲーム開始</button>
-<div class="card"><div class="big">HP <span id="hp">4</span></div><div id="state">待機中</div></div>
+<button id="btx">2. 送信機接続</button>
+<div class="card">デバイス名（例: RX-01 / TX-01、英数字推奨・19バイトまで）
+<input id="devname" placeholder="新しいデバイス名">
+<button id="bnamerx">レシーバーに名前を付ける</button>
+<button id="bnametx">送信機に名前を付ける</button></div>
+<div class="card"><div class="big">HP <span id="hp">4</span></div>
+<div id="state">待機中（本部の開始待ち）</div></div>
 <div class="card" id="log"></div>
 <script>
 const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f7829babb7c';
-let rx={},tx={},hp=4;
-const log=m=>{document.getElementById('log').textContent+=m+'\n'};
+let rx={},tx={},ws=null,myId=null,myTeam=null;
+const $=id=>document.getElementById(id);
+const log=m=>{$('log').textContent+=m+'\n'};
+$('server').value=new URLSearchParams(location.search).get('server')
+  ||localStorage.getItem('odi-server')
+  ||(location.hostname==='localhost'?'ws://localhost:8787/ws':'wss://odi-server.oda-airsoft.workers.dev/ws');
+$('name').value=localStorage.getItem('odi-name')||'';
 async function wake(){try{await navigator.wakeLock.request('screen')}catch(e){}}
+function sendWs(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
+function bleStatus(){sendWs({type:'ble',rx:!!rx.c1,tx:!!tx.c1})}
+
+$('bjoin').onclick=()=>{
+  localStorage.setItem('odi-server',$('server').value);
+  localStorage.setItem('odi-name',$('name').value);
+  ws=new WebSocket($('server').value);
+  ws.onopen=()=>{$('srvst').textContent='接続済み';
+    sendWs({type:'join',role:'player',name:$('name').value,team:$('team').value});
+    setInterval(()=>sendWs({type:'ping'}),20000);};
+  ws.onclose=()=>{$('srvst').textContent='切断';log('サーバー切断')};
+  ws.onerror=()=>log('サーバーエラー');
+  ws.onmessage=async ev=>{
+    const m=JSON.parse(ev.data);
+    if(m.type==='joined'){myId=m.playerId;myTeam=m.team;
+      $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();}
+    if(m.type==='start')await startGame(m);
+    if(m.type==='die'){await dieCmd();setState('死亡',false);}
+    if(m.type==='end'){await dieCmd();
+      setState(m.winner?`終了（チーム${m.winner}の勝ち）`:'終了',null);}
+    if(m.type==='state'){
+      const me=m.players.find(p=>p.playerId===myId&&p.team===myTeam);
+      if(me){$('hp').textContent=me.hp;
+        if(m.phase==='playing')setState(me.alive?'ゲーム中':'死亡',me.alive);}
+    }
+  };
+};
+function setState(t,alive){$('state').textContent=t;
+  $('state').className=alive===null?'':(alive?'alive':'dead');}
+
 async function connect(svc){
  const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[svc]});
  const g=await dev.gatt.connect();const s=await g.getPrimaryService(svc);
@@ -26,28 +74,56 @@ async function connect(svc){
  const c3=await s.getCharacteristic(base+'0003'+svc.slice(8));
  await c3.startNotifications();return{dev,c1,c2,c3};
 }
-document.getElementById('brx').onclick=async()=>{try{rx=await connect(RXS);
- document.getElementById('rxst').textContent='接続済み '+rx.dev.name;log('RX接続');
- rx.c3.addEventListener('characteristicvaluechanged',e=>{const v=new Uint8Array(e.target.value.buffer);
+$('brx').onclick=async()=>{try{rx=await connect(RXS);
+ $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続');bleStatus();
+ rx.c3.addEventListener('characteristicvaluechanged',e=>{
+  const v=new Uint8Array(e.target.value.buffer);
   log('RX通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'));
-  if(v[0]===0){hp-=v[3];document.getElementById('hp').textContent=Math.max(hp,0);
-   if(hp<=0){document.getElementById('state').textContent='死亡';
-    rx.c2.writeValueWithoutResponse(new Uint8Array([10,1]));}}});
- rx.dev.addEventListener('gattserverdisconnected',()=>{document.getElementById('rxst').textContent='切断';log('RX切断')});
- check();}catch(e){log('RXエラー '+e)}};
-document.getElementById('btx').onclick=async()=>{try{tx=await connect(TXS);
- document.getElementById('txst').textContent='接続済み '+tx.dev.name;log('TX接続');
- tx.c3.addEventListener('characteristicvaluechanged',e=>{const v=new Uint8Array(e.target.value.buffer);
-  log('TX通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'))});
- tx.dev.addEventListener('gattserverdisconnected',()=>{document.getElementById('txst').textContent='切断';log('TX切断')});
- check();}catch(e){log('TXエラー '+e)}};
-function check(){if(rx.c1&&tx.c1)document.getElementById('bstart').disabled=false}
-document.getElementById('bstart').onclick=async()=>{await wake();hp=4;
- document.getElementById('hp').textContent=4;document.getElementById('state').textContent='ゲーム中';
- await rx.c1.writeValueWithoutResponse(new Uint8Array([0,1,1]));
- await tx.c1.writeValueWithoutResponse(new Uint8Array([0,2,1]));
- await rx.c2.writeValueWithoutResponse(new Uint8Array([12,0,...Array(16).fill(0)]));
- await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0]));
- await rx.c2.writeValueWithoutResponse(new Uint8Array([5,1]));
- log('開始（PLAYER+味方解除+復活+LED）')};
+  if(v[0]===0){ // damage: [0, shooterHi, shooterLo, damage]
+    const shooter=((v[1]<<2)|v[2])&0x1ff;
+    sendWs({type:'hit',damage:v[3],shooter});
+  }});
+ rx.dev.addEventListener('gattserverdisconnected',()=>{
+  $('rxst').textContent='切断';rx={};log('RX切断');bleStatus();});
+ }catch(e){log('RXエラー '+e)}};
+$('btx').onclick=async()=>{try{tx=await connect(TXS);
+ $('txst').textContent='接続済み '+tx.dev.name;log('TX接続');bleStatus();
+ tx.c3.addEventListener('characteristicvaluechanged',e=>{
+  const v=new Uint8Array(e.target.value.buffer);
+  log('TX通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'));});
+ tx.dev.addEventListener('gattserverdisconnected',()=>{
+  $('txst').textContent='切断';tx={};log('TX切断');bleStatus();});
+ }catch(e){log('TXエラー '+e)}};
+
+// NAME_CHANGE: [2, UTF-8 name (max 19 bytes), 0 padding] = 20 bytes
+async function setDevName(dev,label){
+  const name=$('devname').value.trim();
+  if(!name){log('デバイス名を入力して');return;}
+  if(!dev.c2){log(label+'未接続');return;}
+  const bytes=new TextEncoder().encode(name).slice(0,19);
+  const pkt=new Uint8Array(20);pkt[0]=2;pkt.set(bytes,1);
+  await dev.c2.writeValueWithoutResponse(pkt);
+  log(label+'名前変更送信: '+name+'（再接続後に一覧へ反映）');
+}
+$('bnamerx').onclick=()=>setDevName(rx,'レシーバー');
+$('bnametx').onclick=()=>setDevName(tx,'送信機');
+
+// PLAYER encoding: byte0=(playerId+(team<<7))>>2, byte1=playerId&3, byte2=power
+const enc=(id,team,power)=>new Uint8Array([((id+(team<<7))>>2)&0xff,id&3,power]);
+async function startGame(m){
+  await wake();
+  if(!rx.c1||!tx.c1){log('実機未接続のまま開始指示');return;}
+  const bitmap=new Array(16).fill(0);
+  for(const id of m.friendly) if(id<128) bitmap[id>>3]|=1<<(id&7);
+  await rx.c1.writeValueWithoutResponse(enc(m.playerId,m.team,1));
+  await tx.c1.writeValueWithoutResponse(enc(m.playerId+1,0,1));
+  await rx.c2.writeValueWithoutResponse(new Uint8Array([12,m.team,...bitmap]));
+  await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0])); // revive
+  await rx.c2.writeValueWithoutResponse(new Uint8Array([5,1]));  // LED on
+  $('hp').textContent=4;setState('ゲーム中',true);
+  log('開始コマンド送信');
+}
+async function dieCmd(){
+  if(rx.c2)try{await rx.c2.writeValueWithoutResponse(new Uint8Array([10,1]));}catch(e){}
+}
 </script></body></html>
