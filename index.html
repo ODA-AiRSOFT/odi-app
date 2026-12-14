@@ -1,0 +1,53 @@
+<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>odi 試作</title>
+<style>body{font-family:sans-serif;margin:16px;background:#111;color:#eee}
+button{font-size:18px;padding:14px 20px;margin:6px 0;width:100%;border-radius:10px;border:0;background:#2a7;color:#fff}
+button:disabled{background:#555}.card{background:#222;border-radius:12px;padding:14px;margin:10px 0}
+.big{font-size:40px;font-weight:bold}#log{font-size:13px;white-space:pre-wrap;color:#9c9}</style></head>
+<body><h2>odi 試作（1人分）</h2>
+<div class="card">レシーバー: <span id="rxst">未接続</span><br>STANDARD: <span id="txst">未接続</span></div>
+<button id="brx">1. レシーバー接続</button>
+<button id="btx">2. STANDARD接続</button>
+<button id="bstart" disabled>3. ゲーム開始</button>
+<div class="card"><div class="big">HP <span id="hp">4</span></div><div id="state">待機中</div></div>
+<div class="card" id="log"></div>
+<script>
+const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f7829babb7c';
+let rx={},tx={},hp=4;
+const log=m=>{document.getElementById('log').textContent+=m+'\n'};
+async function wake(){try{await navigator.wakeLock.request('screen')}catch(e){}}
+async function connect(svc){
+ const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[svc]});
+ const g=await dev.gatt.connect();const s=await g.getPrimaryService(svc);
+ const base=svc.slice(0,4);
+ const c1=await s.getCharacteristic(base+'0001'+svc.slice(8));
+ const c2=await s.getCharacteristic(base+'0002'+svc.slice(8));
+ const c3=await s.getCharacteristic(base+'0003'+svc.slice(8));
+ await c3.startNotifications();return{dev,c1,c2,c3};
+}
+document.getElementById('brx').onclick=async()=>{try{rx=await connect(RXS);
+ document.getElementById('rxst').textContent='接続済み '+rx.dev.name;log('RX接続');
+ rx.c3.addEventListener('characteristicvaluechanged',e=>{const v=new Uint8Array(e.target.value.buffer);
+  log('RX通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'));
+  if(v[0]===0){hp-=v[3];document.getElementById('hp').textContent=Math.max(hp,0);
+   if(hp<=0){document.getElementById('state').textContent='死亡';
+    rx.c2.writeValueWithoutResponse(new Uint8Array([10,1]));}}});
+ rx.dev.addEventListener('gattserverdisconnected',()=>{document.getElementById('rxst').textContent='切断';log('RX切断')});
+ check();}catch(e){log('RXエラー '+e)}};
+document.getElementById('btx').onclick=async()=>{try{tx=await connect(TXS);
+ document.getElementById('txst').textContent='接続済み '+tx.dev.name;log('TX接続');
+ tx.c3.addEventListener('characteristicvaluechanged',e=>{const v=new Uint8Array(e.target.value.buffer);
+  log('TX通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'))});
+ tx.dev.addEventListener('gattserverdisconnected',()=>{document.getElementById('txst').textContent='切断';log('TX切断')});
+ check();}catch(e){log('TXエラー '+e)}};
+function check(){if(rx.c1&&tx.c1)document.getElementById('bstart').disabled=false}
+document.getElementById('bstart').onclick=async()=>{await wake();hp=4;
+ document.getElementById('hp').textContent=4;document.getElementById('state').textContent='ゲーム中';
+ await rx.c1.writeValueWithoutResponse(new Uint8Array([0,1,1]));
+ await tx.c1.writeValueWithoutResponse(new Uint8Array([0,2,1]));
+ await rx.c2.writeValueWithoutResponse(new Uint8Array([12,0,...Array(16).fill(0)]));
+ await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0]));
+ await rx.c2.writeValueWithoutResponse(new Uint8Array([5,1]));
+ log('開始（PLAYER+味方解除+復活+LED）')};
+</script></body></html>
