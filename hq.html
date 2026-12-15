@@ -25,7 +25,7 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 .rule{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:18px}
 .rule label{flex:1}.rule input,.rule select{width:130px;font-size:18px;padding:10px;border-radius:8px;border:0;box-sizing:border-box}
 #remain{font-size:28px;font-weight:bold}</style></head>
-<body><header><span class="ttl">odi 本部</span><span class="ver">v16</span>
+<body><header><span class="ttl">odi 本部</span><span class="ver">v17</span>
 <button id="burger" onclick="var m=document.getElementById('menu');m.style.display=m.style.display==='block'?'none':'block'">☰</button></header>
 <nav id="menu">
 <a href="index.html#top">TOP</a>
@@ -63,25 +63,21 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 <div id="remain"></div>
 </div>
 <div class="card">
-<h3>ルール設定</h3>
-<div class="rule"><label>攻撃力</label>
-<select id="rpower">
-<option value="0">弱（ダメージ1）</option>
-<option value="1">中（ダメージ2）</option>
-<option value="2">強（ダメージ4）</option>
-</select></div>
-<div class="rule"><label>HP（初期値 1〜20）</label>
+<h3>ルール設定（全員共通）</h3>
+<div class="rule"><label>HP（回復可能回数 1〜20）</label>
 <input id="rhp" type="number" min="1" max="20" step="1"></div>
-<div class="rule"><label>制限時間（分、0=無制限）</label>
+<div class="rule"><label>ゲーム時間（分、0=無制限）</label>
 <input id="rtime" type="number" min="0" max="180" step="1"></div>
-<div class="rule"><label>残機（0=復活なし）</label>
-<input id="rlives" type="number" min="0" max="99" step="1"></div>
-<div class="rule"><label>復活までの秒数</label>
-<input id="rrespawn" type="number" min="0" max="600" step="1"></div>
-<div style="font-size:14px;color:#bbb">変更は次回のゲーム開始から反映されます。制限時間切れは生存者数の多いチームの勝ち、同数なら引き分けです。</div>
+<div style="font-size:14px;color:#bbb">撃たれるとケガになり、メディックの復帰操作で戻れます。HPは回復してもらえる回数で、HPが0の状態で撃たれると退場です。変更は次回のゲーム開始から反映されます。ゲーム時間切れは退場していない人数の多いチームの勝ち、同数なら引き分けです。</div>
+</div>
+<div class="card">
+<h3>役割マスタ</h3>
+<div id="rolelist"></div>
+<button id="baddrole">役割を追加</button>
+<div style="font-size:14px;color:#bbb">攻撃力は役割ごとに決まります。被弾時HP減少は、撃たれた時に減るHPの量です（即退場の役割も作れます）。変更は次回のゲーム開始から反映されます。参加者はゲーム参加画面で役割を選びます。</div>
 </div>
 <div class="card"><table>
-<thead><tr><th>チーム</th><th>名前</th><th>HP</th><th>残機</th><th>生死</th><th>接続</th><th>実機</th><th>操作</th></tr></thead>
+<thead><tr><th>チーム</th><th>名前</th><th>役割</th><th>HP</th><th>状態</th><th>接続</th><th>実機</th><th>操作</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
 <a href="index.html#top"><button>TOPへ戻る</button></a>
 </div>
@@ -90,6 +86,36 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 const $=id=>document.getElementById(id);
 let ws=null,pingTimer=null,reconnectTimer=null,hqPass='',authed=false;
 let endsAt=null,clockOffset=0,curPhase='lobby';
+let roles=[],rolesJson='';
+const esc=t=>String(t).replace(/[<>&"]/g,'');
+function renderRoles(){
+  $('rolelist').innerHTML=roles.map((r,i)=>`<div class="rule" style="flex-wrap:wrap">
+    <input data-role="${i}" data-field="name" value="${esc(r.name)}" style="width:130px" placeholder="役割名">
+    <select data-role="${i}" data-field="power">
+      <option value="0"${r.power===0?' selected':''}>攻撃力 弱</option>
+      <option value="1"${r.power===1?' selected':''}>攻撃力 中</option>
+      <option value="2"${r.power===2?' selected':''}>攻撃力 強</option></select>
+    <select data-role="${i}" data-field="hpLoss">
+      <option value="1"${r.hpLoss===1?' selected':''}>被弾時HP-1</option>
+      <option value="2"${r.hpLoss===2?' selected':''}>被弾時HP-2</option>
+      <option value="3"${r.hpLoss===3?' selected':''}>被弾時HP-3</option>
+      <option value="99"${r.hpLoss>=99?' selected':''}>被弾で即退場</option></select>
+    <label style="flex:none"><input type="checkbox" data-role="${i}" data-field="medic"${r.medic?' checked':''} style="width:auto;transform:scale(1.4)"> メディック</label>
+    <button class="del" data-delrole="${i}" style="width:auto">削除</button></div>`).join('');
+  document.querySelectorAll('#rolelist [data-field]').forEach(el=>{
+    el.addEventListener('change',()=>{
+      const r=roles[Number(el.dataset.role)];if(!r)return;
+      if(el.dataset.field==='name')r.name=el.value.trim()||r.name;
+      if(el.dataset.field==='power')r.power=Number(el.value);
+      if(el.dataset.field==='hpLoss')r.hpLoss=Number(el.value);
+      if(el.dataset.field==='medic')r.medic=el.checked;
+      sendRoles();
+    });});
+  document.querySelectorAll('#rolelist [data-delrole]').forEach(b=>b.onclick=()=>{
+    if(roles.length<=1){alert('役割は最低1つ必要です');return;}
+    roles.splice(Number(b.dataset.delrole),1);sendRoles();renderRoles();});
+}
+function sendRoles(){rolesJson=JSON.stringify(roles);sendWs({type:'settings',roles});}
 function fmtRemain(){
   if(curPhase!=='playing'||!endsAt)return '';
   const ms=endsAt-(Date.now()+clockOffset);
@@ -135,34 +161,41 @@ function connect(){
       +(m.winner?`（チーム${m.winner}の勝ち）`:m.draw?'（引き分け）':'');
     if(m.settings){
       const setIfIdle=(id,v)=>{const el=$(id);if(document.activeElement!==el)el.value=v;};
-      setIfIdle('rpower',String(m.settings.power));
       setIfIdle('rhp',m.settings.hp);
       setIfIdle('rtime',m.settings.timeLimitMin);
-      setIfIdle('rlives',m.settings.lives);
-      setIfIdle('rrespawn',m.settings.respawnSec);
     }
-    const alive=t=>m.players.filter(p=>p.team===t&&p.alive).length;
+    if(Array.isArray(m.roles)){
+      const j=JSON.stringify(m.roles);
+      const editing=$('rolelist').contains(document.activeElement);
+      if(j!==rolesJson&&!editing){roles=m.roles;rolesJson=j;renderRoles();}
+    }
+    const standing=t=>m.players.filter(p=>p.team===t&&p.status!=='retired').length;
+    const injured=t=>m.players.filter(p=>p.team===t&&p.status==='injured').length;
     const total=t=>m.players.filter(p=>p.team===t).length;
     $('ff').checked=!!m.friendlyFire;
     $('summary').textContent=
-      `生存 A ${alive('A')}/${total('A')} ・ B ${alive('B')}/${total('B')}`;
+      `残り A ${standing('A')}/${total('A')}（ケガ中${injured('A')}） ・ B ${standing('B')}/${total('B')}（ケガ中${injured('B')}）`;
     $('rows').innerHTML=m.players
       .sort((a,b)=>a.team.localeCompare(b.team)||a.playerId-b.playerId)
       .map(p=>`<tr class="${p.online?'':'off'}">
         <td><select data-act="team" data-id="${p.key}">
           <option value="A"${p.team==='A'?' selected':''}>A</option>
           <option value="B"${p.team==='B'?' selected':''}>B</option></select></td>
-        <td>${p.name.replace(/[<>&"]/g,'')}</td>
+        <td>${esc(p.name)}</td>
+        <td>${esc(p.roleName||'-')}${p.medic?'（メディック）':''}</td>
         <td>${p.hp}
           <button data-act="hpminus" data-id="${p.key}" data-hp="${p.hp}">−</button>
           <button data-act="hpplus" data-id="${p.key}" data-hp="${p.hp}">＋</button></td>
-        <td>${p.lives||0}</td>
-        <td class="${p.alive?'':'dead'}">${p.alive?'生存':p.respawning?'復活待ち':'死亡'}</td>
+        <td class="${p.status==='alive'?'':p.status==='injured'?'':'dead'}">${p.status==='alive'?'生存':p.status==='injured'?'ケガ中':'退場'}</td>
         <td>${p.online?'接続中':'切断中'}</td>
         <td>受信機${p.bleRx?'○':'×'} 送信機${p.bleTx?'○':'×'}</td>
-        <td>${p.alive
-          ?`<button class="kill" data-act="kill" data-id="${p.key}">死亡させる</button>`
-          :`<button class="revive" data-act="revive" data-id="${p.key}">復活させる</button>`}
+        <td>${p.status==='alive'
+          ?`<button data-act="injure" data-id="${p.key}">ケガにする</button>
+            <button class="kill" data-act="retire" data-id="${p.key}">退場させる</button>`
+          :p.status==='injured'
+          ?`<button class="revive" data-act="revive" data-id="${p.key}">復帰させる</button>
+            <button class="kill" data-act="retire" data-id="${p.key}">退場させる</button>`
+          :`<button class="revive" data-act="revive" data-id="${p.key}">復帰させる</button>`}
           <button class="del" data-act="remove" data-id="${p.key}">削除</button></td></tr>`).join('');
   };
 }
@@ -171,22 +204,23 @@ $('bstart').onclick=()=>sendWs({type:'start'});
 $('ff').onchange=()=>sendWs({type:'settings',friendlyFire:$('ff').checked});
 function sendRules(){
   sendWs({type:'settings',settings:{
-    power:Number($('rpower').value),
     hp:Number($('rhp').value),
     timeLimitMin:Number($('rtime').value),
-    lives:Number($('rlives').value),
-    respawnSec:Number($('rrespawn').value),
   }});
 }
-['rpower','rhp','rtime','rlives','rrespawn'].forEach(id=>$(id).addEventListener('change',sendRules));
+['rhp','rtime'].forEach(id=>$(id).addEventListener('change',sendRules));
+$('baddrole').onclick=()=>{
+  roles.push({id:'role'+Date.now().toString(36),name:'新しい役割',power:1,medic:false,hpLoss:1});
+  sendRoles();renderRoles();};
 $('bend').onclick=()=>sendWs({type:'end'});
 $('rows').addEventListener('click',e=>{
   const b=e.target.closest('button[data-act]');if(!b)return;
   const id=b.dataset.id,act=b.dataset.act;
   if(act==='hpminus')sendWs({type:'admin',action:'hp',id,hp:Number(b.dataset.hp)-1});
   if(act==='hpplus')sendWs({type:'admin',action:'hp',id,hp:Number(b.dataset.hp)+1});
-  if(act==='kill')sendWs({type:'admin',action:'alive',id,alive:false});
-  if(act==='revive')sendWs({type:'admin',action:'alive',id,alive:true});
+  if(act==='injure')sendWs({type:'admin',action:'status',id,status:'injured'});
+  if(act==='retire')sendWs({type:'admin',action:'status',id,status:'retired'});
+  if(act==='revive')sendWs({type:'admin',action:'status',id,status:'alive'});
   if(act==='remove'&&confirm('この参加者を削除しますか？'))
     sendWs({type:'admin',action:'remove',id});
 });

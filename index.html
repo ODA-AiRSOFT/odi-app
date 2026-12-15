@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v16</span>
+<body><header><span class="ttl">odi</span><span class="ver">v17</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -85,6 +85,8 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <div class="card"><h3>ゲーム参加</h3>
 <input id="name" placeholder="自分の名前">
 <select id="team"><option value="A">チームA</option><option value="B">チームB</option></select>
+<select id="role"></select>
+<div class="hint">役割は本部の役割マスタから選べます。攻撃力やメディック可否は役割で決まります。</div>
 <button id="bjoin" disabled>参加する（実機2台の接続後に押せます）</button>
 <div id="joinconn" class="hint">実機の接続状態を確認中…</div>
 <div>サーバー: <span id="srvst">未接続</span> / 自分: <span id="mest">-</span></div>
@@ -98,8 +100,12 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <section id="scr-status" style="display:none">
 <div class="card"><h3>現在のステータス</h3>
 <div class="big">HP <span id="hp">4</span></div>
-<div style="font-size:22px">残機 <span id="lives">0</span> ／ <span id="remain">残り時間 -</span></div>
+<div style="font-size:22px">役割 <span id="myrole">-</span> ／ <span id="remain">残り時間 -</span></div>
+<div class="hint">HPはメディックに回復してもらえる残り回数です。撃たれるとケガになり、HPが0の状態で撃たれると退場です。</div>
 <div id="state">実機を接続してください</div></div>
+<div class="card" id="mediccard" style="display:none"><h3>ケガ中の味方</h3>
+<div class="hint">復帰させる味方のボタンを押してください。自分自身は復帰させられません。</div>
+<div id="injuredlist"></div></div>
 <button data-go="connect">デバイス接続を確認する</button>
 </section>
 
@@ -114,6 +120,13 @@ const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fro
 let rx={},tx={},ws=null,myId=null,myTeam=null,myKey=null,joined=false,pingTimer=null,joinPressed=false;
 let myFriendly=[]; // shooter ids treated as friendly (incl. self), set at game start
 let endsAt=null,clockOffset=0,curPhase='lobby';
+let roles=[{id:'infantry',name:'歩兵',medic:false},{id:'medic',name:'メディック',medic:true}];
+let myStatus='alive',myMedic=false;
+function renderRoles(){
+  const sel=$('role');const cur=sel.value||localStorage.getItem('odi-role')||'';
+  sel.innerHTML=roles.map(r=>`<option value="${r.id}">${r.name}${r.medic?'（メディック）':''}</option>`).join('');
+  if(roles.some(r=>r.id===cur))sel.value=cur;
+}
 function fmtRemain(){
   if(curPhase!=='playing')return '残り時間 -';
   if(!endsAt)return '残り時間 無制限';
@@ -134,6 +147,7 @@ $('server').value=new URLSearchParams(location.search).get('server')
   ||(location.hostname==='localhost'?'ws://localhost:8787/ws':'wss://odi-server.oda-airsoft.workers.dev/ws');
 $('name').value=localStorage.getItem('odi-name')||'';
 $('team').value=localStorage.getItem('odi-team')||'A';
+renderRoles();
 const savedRxName=localStorage.getItem('odi-rxname'),savedTxName=localStorage.getItem('odi-txname');
 if(savedRxName){$('rxname').textContent='レシーバー：'+savedRxName+'（未接続）';
   $('brx').textContent='レシーバー再接続（'+savedRxName+'）';$('brx').classList.add('reconnect');}
@@ -145,7 +159,7 @@ function bleStatus(){sendWs({type:'ble',rx:!!rx.c1,tx:!!tx.c1})}
 function updateJoinBtn(){
   const ready=!!rx.c1&&!!tx.c1&&$('name').value.trim()!=='';
   $('bjoin').disabled=!ready;
-  $('bjoin').textContent=joined?'名前・チームを変更して再参加':
+  $('bjoin').textContent=joined?'名前・チーム・役割を変更して再参加':
     (!rx.c1||!tx.c1)?'参加する（実機2台の接続後に押せます）':
     ($('name').value.trim()==='')?'参加する（名前を入力してください）':'参加する';
   $('joinconn').textContent='レシーバー：'+(rx.c1?'接続済み':'未接続')+' ／ 送信機：'+(tx.c1?'接続済み':'未接続');
@@ -155,18 +169,20 @@ function updateJoinBtn(){
 }
 $('name').addEventListener('input',updateJoinBtn);
 $('team').addEventListener('change',updateJoinBtn);
+$('role').addEventListener('change',()=>{localStorage.setItem('odi-role',$('role').value);updateJoinBtn();});
 
 function joinServer(){
   localStorage.setItem('odi-server',$('server').value);
   localStorage.setItem('odi-name',$('name').value.trim());
   localStorage.setItem('odi-team',$('team').value);
+  localStorage.setItem('odi-role',$('role').value);
   localStorage.setItem('odi-joined','1');
   joined=true;updateJoinBtn();
   if(ws){ws.onclose=null;try{ws.close();}catch(e){}}
   clearInterval(pingTimer);
   ws=new WebSocket($('server').value);
   ws.onopen=()=>{$('srvst').textContent='接続済み';
-    sendWs({type:'join',role:'player',clientId,name:$('name').value.trim(),team:$('team').value});
+    sendWs({type:'join',role:'player',clientId,name:$('name').value.trim(),team:$('team').value,roleId:$('role').value});
     bleStatus();
     pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);};
   ws.onclose=()=>{$('srvst').textContent='切断（自動で再接続します）';log('サーバー切断');
@@ -178,13 +194,17 @@ function joinServer(){
     if(m.type==='joined'){myId=m.playerId;myTeam=m.team;myKey=m.key||myKey;
       $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();
       setState('待機中（本部の開始待ち）',null);if(joinPressed){joinPressed=false;show('status');}}
+    if(m.type==='roles'&&Array.isArray(m.roles)&&m.roles.length){roles=m.roles;renderRoles();}
     if(m.type==='start')await startGame(m);
-    if(m.type==='die'){await dieCmd();
-      if(m.lives!=null)$('lives').textContent=m.lives;
-      setState(m.respawnSec!=null?`死亡（${m.respawnSec}秒後に復活）`:'死亡',false);}
-    if(m.type==='revive'){if(rx.c2)try{await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0]));}catch(e){}
+    if(m.type==='injured'){await dieCmd();myStatus='injured';
       if(m.hp!=null)$('hp').textContent=m.hp;
-      if(m.lives!=null)$('lives').textContent=m.lives;
+      setState('ケガ中（メディックの復帰を待ってください）',false);}
+    if(m.type==='retired'){await dieCmd();myStatus='retired';
+      if(m.hp!=null)$('hp').textContent=m.hp;
+      setState('退場',false);}
+    if(m.type==='revive'){if(rx.c2)try{await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0]));}catch(e){}
+      myStatus='alive';
+      if(m.hp!=null)$('hp').textContent=m.hp;
       setState(curPhase==='playing'?'ゲーム中':'生存',true);}
     if(m.type==='removed'){joined=false;myId=null;myTeam=null;myKey=null;
       localStorage.removeItem('odi-joined');
@@ -195,10 +215,28 @@ function joinServer(){
       curPhase=m.phase;endsAt=m.endsAt||null;
       if(m.serverNow)clockOffset=m.serverNow-Date.now();
       $('remain').textContent=fmtRemain();
+      if(Array.isArray(m.roles)&&m.roles.length){roles=m.roles;renderRoles();}
       const me=m.players.find(p=>myKey?p.key===myKey:(p.playerId===myId&&p.team===myTeam));
-      if(me){$('hp').textContent=me.hp;$('lives').textContent=me.lives||0;
-        if(m.phase==='playing')setState(me.alive?'ゲーム中':me.respawning?'死亡（復活待ち）':'死亡',me.alive);
-        if(m.phase==='ended')setState(m.winner?`終了（チーム${m.winner}の勝ち）`:m.draw?'終了（引き分け）':'終了',null);}
+      if(me){$('hp').textContent=me.hp;myStatus=me.status;myMedic=!!me.medic;
+        $('myrole').textContent=me.roleName||'-';
+        if(m.phase==='playing')setState(
+          me.status==='alive'?'ゲーム中':
+          me.status==='injured'?'ケガ中（メディックの復帰を待ってください）':'退場',
+          me.status==='alive');
+        if(m.phase==='ended')setState(m.winner?`終了（チーム${m.winner}の勝ち）`:m.draw?'終了（引き分け）':'終了',null);
+        // medic panel: injured teammates (never self)
+        const showMedic=m.phase==='playing'&&me.medic;
+        $('mediccard').style.display=showMedic?'block':'none';
+        if(showMedic){
+          const injured=m.players.filter(p=>p.team===me.team&&p.status==='injured'&&p.key!==me.key);
+          $('injuredlist').innerHTML=injured.length
+            ?injured.map(p=>`<button data-revive="${p.key}">${String(p.name).replace(/[<>&"]/g,'')}（${p.roleName}）を復帰させる</button>`).join('')
+            :'<div class="hint">ケガ中の味方はいません</div>';
+          document.querySelectorAll('[data-revive]').forEach(b=>b.onclick=()=>{
+            sendWs({type:'medicRevive',target:b.dataset.revive});
+            log('復帰操作を送信しました');});
+        }
+      }
     }
   };
 }
@@ -317,7 +355,8 @@ async function startGame(m){
   if(!rx.c1||!tx.c1){log('実機未接続のまま開始指示');
     curPhase='playing';endsAt=m.endsAt||null;
     if(m.hp!=null)$('hp').textContent=m.hp;
-    if(m.lives!=null)$('lives').textContent=m.lives;
+    if(m.roleName)$('myrole').textContent=m.roleName;
+    myMedic=!!m.medic;myStatus='alive';
     return;}
   const bitmap=new Array(16).fill(0);
   myFriendly=(m.friendly||[]).slice();
@@ -337,7 +376,8 @@ async function startGame(m){
   curPhase='playing';endsAt=m.endsAt||null;
   if(m.serverNow)clockOffset=m.serverNow-Date.now();
   $('hp').textContent=(m.hp!=null?m.hp:4);
-  $('lives').textContent=(m.lives!=null?m.lives:0);
+  if(m.roleName)$('myrole').textContent=m.roleName;
+  myMedic=!!m.medic;myStatus='alive';
   $('remain').textContent=fmtRemain();
   setState('ゲーム中',true);
   log('開始コマンド送信');show('status');
@@ -399,6 +439,19 @@ function syncConnUI(){
 }
 setInterval(()=>{syncConnUI();updateJoinBtn();},500);
 
+// open a socket early just to fetch the role master for the join screen;
+// pressing join replaces it with the real player connection
+function fetchRoles(){
+  if(ws)return;
+  try{
+    const s=new WebSocket($('server').value);ws=s;
+    s.onmessage=ev=>{try{const m=JSON.parse(ev.data);
+      if(m.type==='roles'&&Array.isArray(m.roles)&&m.roles.length){roles=m.roles;renderRoles();}}catch(e){}};
+    s.onclose=()=>{if(ws===s)ws=null;};
+    s.onerror=()=>{try{s.close();}catch(e){}};
+  }catch(e){}
+}
+fetchRoles();
 const initScr=(location.hash||'').slice(1);
 show(SCREENS.includes(initScr)?initScr:(SCREENS.includes(localStorage.getItem('odi-screen'))?localStorage.getItem('odi-screen'):'top'));
 restore();
