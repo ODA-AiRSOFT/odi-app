@@ -20,12 +20,12 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v12</span>
+<body><header><span class="ttl">odi</span><span class="ver">v13</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
 <a href="#" data-go="connect">デバイス接続</a>
-<a href="setup.html">名称変更</a>
+<a href="#" data-go="rename">名称確認・変更</a>
 <a href="#" data-go="join">ゲーム参加</a>
 <a href="#" data-go="status">現在のステータス</a>
 <a href="hq.html">本部画面</a>
@@ -37,7 +37,7 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <div class="card"><h3>TOP</h3>
 <div id="topst" class="hint">状態を確認中…</div></div>
 <button data-go="connect">デバイス接続へ</button>
-<a href="setup.html"><button>名称変更（事前設定）</button></a>
+<button data-go="rename">名称確認・変更</button>
 <button data-go="status">現在のステータス</button>
 <div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
 </section>
@@ -56,11 +56,30 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <div class="hint">一覧では「STANDARD」で終わる名前を選んでください</div>
 <div class="hint">接続すると機器に付けた名前が大きく表示されるので、自分の機器か確認してください。他の人の機器だったら切断して選び直してください。違う種類を選ぶと自動で切断されます。</div>
 </div>
-<a href="setup.html"><button id="gonext-rename" disabled>次へ：名称変更</button></a>
-<button data-go="join">名称変更は済んでいる：ゲーム参加へ</button>
+<button id="gonext-rename" data-go="rename" disabled>次へ：名称確認・変更</button>
 <div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
 </section>
 
+
+<section id="scr-rename" style="display:none">
+<div class="card"><h3>名称確認・変更</h3>
+<div class="hint">接続した機器の名前を確認してください。自分の名前になっていればそのまま次へ。まだの人はここで変更できます（任意）。形式自由、12バイトまで（日本語4文字まで）。</div>
+<div id="renameconn" class="hint">実機の接続状態を確認中…</div>
+</div>
+<div class="card">
+<div class="devname" id="rxname2">レシーバー：-</div>
+<input id="rxnew" placeholder="新しい名前（例: さとう）">
+<button id="bnamerx" disabled>レシーバーの名前を変更</button>
+</div>
+<div class="card">
+<div class="devname" id="txname2">送信機：-</div>
+<input id="txnew" placeholder="新しい名前（例: さとう）">
+<button id="bnametx" disabled>送信機の名前を変更</button>
+</div>
+<div class="hint">変更すると読み戻して、大きな表示が新しい名前になります。確認できたら次へ進んでください。接続は切れません。</div>
+<button data-go="join">次へ：ゲーム参加</button>
+<button data-go="connect">デバイス接続へ戻る</button>
+</section>
 
 <section id="scr-join" style="display:none">
 <div class="card"><h3>ゲーム参加</h3>
@@ -73,7 +92,7 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <input id="server" placeholder="サーバーURL (wss://...)">
 </details>
 </div>
-<button data-go="connect">デバイス接続へ戻る</button>
+<button data-go="rename">名称確認・変更へ戻る</button>
 </section>
 
 <section id="scr-status" style="display:none">
@@ -187,17 +206,34 @@ function onNotify(label,e,nameElId){
     let end=v.indexOf(0,1); const ff=v.indexOf(255,1); if(ff>0&&(end<0||ff<end))end=ff;
     const name=new TextDecoder().decode(v.slice(1,end<0?v.length:end));
     log(label+'現在の名前: '+(name||'(空)'));
-    if(nameElId){const el=$(nameElId);el.classList.remove('warn');el.textContent=label+'：'+(name||'(名前未設定)');
+    if(nameElId){[nameElId,nameElId+'2'].forEach(id=>{const el=$(id);if(el){el.classList.remove('warn');el.textContent=label+'：'+(name||'(名前未設定)');}});
     if(name)localStorage.setItem(nameElId==='rxname'?'odi-rxname':'odi-txname',name);}
   }
   return v;
 }
 async function readDevName(dev,label,nameElId){
-  $(nameElId).textContent=label+'：読み取り中…';
+  [nameElId,nameElId+'2'].forEach(id=>{const el=$(id);if(el)el.textContent=label+'：読み取り中…';});
   try{await dev.c2.writeValueWithoutResponse(new Uint8Array([1]));} // NAME_READ
   catch(e){log(label+'名前読み取りエラー '+e);
-    $(nameElId).textContent=label+'：読み取れませんでした';}
+    [nameElId,nameElId+'2'].forEach(id=>{const el=$(id);if(el)el.textContent=label+'：読み取れませんでした';});}
 }
+// NAME_CHANGE: [2, UTF-8 name (max 12 bytes), 0 padding] = 20 bytes, then read back
+async function setDevName(dev,label,inputId){
+  const name=$(inputId).value.trim();
+  if(!name){log('新しい名前を入力してください');return;}
+  if(!dev.c2){log(label+'未接続');return;}
+  let trimmed=name;
+  while(new TextEncoder().encode(trimmed).length>12)trimmed=trimmed.slice(0,-1);
+  const bytes=new TextEncoder().encode(trimmed);
+  const pkt=new Uint8Array(20);pkt[0]=2;pkt.set(bytes,1);
+  await dev.c2.writeValueWithoutResponse(pkt);
+  log(label+'名前変更送信: '+trimmed+' → 読み戻し中…');
+  await new Promise(r=>setTimeout(r,300));
+  await dev.c2.writeValueWithoutResponse(new Uint8Array([1])); // NAME_READ
+  log('大きな表示が新しい名前になれば書き込み成功です');
+}
+$('bnamerx').onclick=()=>setDevName(rx,'レシーバー','rxnew');
+$('bnametx').onclick=()=>setDevName(tx,'送信機','txnew');
 async function attachRx(promise){try{rx=await promise;$('brx').classList.remove('reconnect');$('brx').textContent='1. レシーバー接続';
  $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続: '+rx.dev.name);
  bleStatus();updateJoinBtn();
@@ -208,7 +244,7 @@ async function attachRx(promise){try{rx=await promise;$('brx').classList.remove(
     sendWs({type:'hit',damage:v[3],shooter});
   }});
  rx.dev.addEventListener('gattserverdisconnected',()=>{
-  $('rxst').textContent='切断';$('rxname').textContent='レシーバー：-';
+  $('rxst').textContent='切断';$('rxname').textContent='レシーバー：-';$('rxname2').textContent='レシーバー：-';
   rx={};log('RX切断');bleStatus();updateJoinBtn();});
  await readDevName(rx,'レシーバー','rxname');
  }catch(e){log('RXエラー '+e);const el=$('rxname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}}
@@ -218,7 +254,7 @@ async function attachTx(promise){try{tx=await promise;$('btx').classList.remove(
  bleStatus();updateJoinBtn();
  tx.c3.addEventListener('characteristicvaluechanged',e=>onNotify('送信機',e,'txname'));
  tx.dev.addEventListener('gattserverdisconnected',()=>{
-  $('txst').textContent='切断';$('txname').textContent='送信機：-';
+  $('txst').textContent='切断';$('txname').textContent='送信機：-';$('txname2').textContent='送信機：-';
   tx={};log('TX切断');bleStatus();updateJoinBtn();});
  await readDevName(tx,'送信機','txname');
  }catch(e){log('TXエラー '+e);const el=$('txname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}}
@@ -260,11 +296,11 @@ async function dieCmd(){
 }
 updateJoinBtn();
 
-// ---- v12 navigation ----
-const SCREENS=['top','connect','join','status'];
-const LABELS={top:'TOP',connect:'デバイス接続',join:'ゲーム参加',status:'現在のステータス'};
+// ---- v13 navigation: TOP>デバイス接続>名称確認・変更（任意）>ゲーム参加>ステータス ----
+const SCREENS=['top','connect','rename','join','status'];
+const LABELS={top:'TOP',connect:'デバイス接続',rename:'名称確認・変更',join:'ゲーム参加',status:'現在のステータス'};
 const CRUMB=['top','connect','rename','join','status'];
-const CLABELS={top:'TOP',connect:'デバイス接続',rename:'名称変更',join:'ゲーム参加',status:'現在のステータス'};
+const CLABELS={top:'TOP',connect:'デバイス接続',rename:'名称確認・変更',join:'ゲーム参加',status:'現在のステータス'};
 let cur='top';
 function show(s){
   cur=s;
@@ -273,7 +309,6 @@ function show(s){
   $('crumb').innerHTML=CRUMB.slice(0,idx+1).map((x,i)=>
     (i?'<span class="sep">＞</span>':'')+
     (x===s?'<b>'+CLABELS[x]+'</b>':
-     x==='rename'?'<a href="setup.html">'+CLABELS[x]+'</a>':
      '<a href="#" data-go="'+x+'">'+CLABELS[x]+'</a>')
   ).join('');
   localStorage.setItem('odi-screen',s);
@@ -303,6 +338,10 @@ function syncConnUI(){
   $('btx').style.display=tx.c1?'none':'block';
   const both=!!rx.c1&&!!tx.c1;
   $('gonext-rename').disabled=!both;
+  $('bnamerx').disabled=!rx.c1;
+  $('bnametx').disabled=!tx.c1;
+  $('renameconn').textContent='レシーバー：'+(rx.c1?'接続済み':'未接続（デバイス接続画面で接続してください）')+
+    ' ／ 送信機：'+(tx.c1?'接続済み':'未接続（デバイス接続画面で接続してください）');
   $('topst').textContent=
     'レシーバー：'+(rx.c1?'接続済み':'未接続')+' ／ 送信機：'+(tx.c1?'接続済み':'未接続')+
     ' ／ 参加：'+(joined?'参加済み':'未参加');

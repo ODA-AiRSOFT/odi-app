@@ -16,17 +16,17 @@ header .ttl{font-size:20px;font-weight:bold}header .ver{font-size:13px;color:#88
 #crumb{padding:10px 16px 0;font-size:15px;color:#bbb}
 #crumb a{color:#6cf;text-decoration:none}#crumb .sep{margin:0 6px;color:#666}
 main{margin:16px}</style></head>
-<body><header><span class="ttl">odi 本部</span><span class="ver">v12</span>
+<body><header><span class="ttl">odi 本部</span><span class="ver">v13</span>
 <button id="burger" onclick="var m=document.getElementById('menu');m.style.display=m.style.display==='block'?'none':'block'">☰</button></header>
 <nav id="menu">
-<a href="index.html">TOP</a>
+<a href="index.html#top">TOP</a>
 <a href="index.html#connect">デバイス接続</a>
-<a href="setup.html">名称変更</a>
+<a href="index.html#rename">名称確認・変更</a>
 <a href="index.html#join">ゲーム参加</a>
 <a href="index.html#status">現在のステータス</a>
 <a href="hq.html">本部画面</a>
 </nav>
-<div id="crumb"><a href="index.html">TOP</a><span class="sep">＞</span><b>本部画面</b></div>
+<div id="crumb"><a href="index.html#top">TOP</a><span class="sep">＞</span><b>本部画面</b></div>
 <main>
 
 <div class="card">
@@ -45,7 +45,7 @@ main{margin:16px}</style></head>
 <div class="card"><table>
 <thead><tr><th>チーム</th><th>名前</th><th>HP</th><th>生死</th><th>接続</th><th>実機</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
-<a href="index.html"><button>TOPへ戻る</button></a>
+<a href="index.html#top"><button>TOPへ戻る</button></a>
 </main>
 <script>
 const $=id=>document.getElementById(id);
