@@ -8,7 +8,7 @@ button:disabled{background:#555}.card{background:#222;border-radius:12px;padding
 input{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0;border-radius:8px;border:0}
 .hint{font-size:14px;color:#bbb}
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}</style></head>
-<body><h2>odi 設定 <span style="font-size:14px;color:#888">v7</span></h2>
+<body><h2>odi 設定 <span style="font-size:14px;color:#888">v8</span></h2>
 
 <div class="card">
 <div class="hint">ゲーム日前に自分の名前等へ変更しておくと当日取り違えません。形式自由、12バイトまで（日本語4文字まで）。</div>
@@ -40,7 +40,7 @@ input{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0;
 const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f7829babb7c';
 // factory name prefixes, built from char codes so the product name
 // does not appear in the published source
-const P_RX=String.fromCharCode(66,50,73,77,82);
+const P_RX=[String.fromCharCode(66,50,105,77,82),String.fromCharCode(66,50,73,77,82)];
 const P_TX=String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68);
 let rx={},tx={};
 const $=id=>document.getElementById(id);
@@ -83,7 +83,7 @@ async function readDevName(dev,label,nameElId){
   catch(e){log(label+'名前読み取りエラー '+e);
     $(nameElId).textContent=label+'：読み取れませんでした';}
 }
-$('brx').onclick=async()=>{try{rx=await connect(RXS,TXS,[P_RX,'RX-'],'それは送信機です。レシーバー（MRで終わる名前）を選んでください');
+$('brx').onclick=async()=>{try{rx=await connect(RXS,TXS,[...P_RX,'RX-'],'それは送信機です。レシーバー（MRで終わる名前）を選んでください');
  $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続: '+rx.dev.name);
  $('bnamerx').disabled=false;
  rx.c3.addEventListener('characteristicvaluechanged',e=>onNotify('レシーバー',e,'rxname'));
