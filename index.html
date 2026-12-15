@@ -1,44 +1,96 @@
 <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>odi</title>
-<style>body{font-family:sans-serif;margin:16px;background:#111;color:#eee}
+<style>body{font-family:sans-serif;margin:0;background:#111;color:#eee}
+main{margin:16px}
+header{display:flex;align-items:center;gap:10px;background:#1c1c1c;padding:12px 16px;position:sticky;top:0}
+header .ttl{font-size:20px;font-weight:bold}
+header .ver{font-size:13px;color:#888}
+#burger{margin-left:auto;width:auto;font-size:22px;padding:6px 14px;background:#333}
+#menu{display:none;background:#1c1c1c;padding:0 16px 12px}
+#menu a{display:block;color:#eee;text-decoration:none;font-size:18px;padding:12px 4px;border-top:1px solid #333}
+#crumb{padding:10px 16px 0;font-size:15px;color:#bbb}
+#crumb a{color:#6cf;text-decoration:none}
+#crumb .sep{margin:0 6px;color:#666}
 button{font-size:18px;padding:14px 20px;margin:6px 0;width:100%;border-radius:10px;border:0;background:#2a7;color:#fff}
 button:disabled{background:#555}.card{background:#222;border-radius:12px;padding:14px;margin:10px 0}
 .big{font-size:40px;font-weight:bold}#log{font-size:13px;white-space:pre-wrap;color:#9c9}
 input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0;border-radius:8px;border:0}
-.dead{color:#f66}button.reconnect{background:#d80}.alive{color:#6f6}.hint{font-size:14px;color:#bbb}
+.dead{color:#f66}button.reconnect{background:#d80}button.disc{background:#a33}.alive{color:#6f6}.hint{font-size:14px;color:#bbb}
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
-details{color:#888;font-size:14px}</style></head>
-<body><h2>odi <span style="font-size:14px;color:#888">v10</span></h2>
+details{color:#888;font-size:14px}
+h3{margin:4px 0 10px;font-size:20px}</style></head>
+<body><header><span class="ttl">odi</span><span class="ver">v11</span>
+<button id="burger">☰</button></header>
+<nav id="menu">
+<a href="#" data-go="top">TOP</a>
+<a href="#" data-go="connect">デバイス接続</a>
+<a href="#" data-go="rename">名称変更</a>
+<a href="#" data-go="join">ゲーム参加</a>
+<a href="#" data-go="status">現在のステータス</a>
+<a href="hq.html">本部画面</a>
+</nav>
+<div id="crumb"></div>
+<main>
 
-<div class="card">
+<section id="scr-top">
+<div class="card"><h3>TOP</h3>
+<div id="topst" class="hint">状態を確認中…</div></div>
+<button data-go="connect">デバイス接続へ</button>
+<button data-go="rename">名称変更（事前設定）</button>
+<button data-go="status">現在のステータス</button>
+<div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
+</section>
+
+<section id="scr-connect" style="display:none">
+<div class="card"><h3>デバイス接続</h3>
 <div>レシーバー: <span id="rxst">未接続</span></div>
 <div class="devname" id="rxname">レシーバー：-</div>
 <button id="brx">1. レシーバー接続</button>
+<button id="bdisrx" class="disc" style="display:none">レシーバーを切断する</button>
 <div class="hint">一覧では「MR」で終わる名前を選んでください</div>
 <div>送信機: <span id="txst">未接続</span></div>
 <div class="devname" id="txname">送信機：-</div>
 <button id="btx">2. 送信機接続</button>
+<button id="bdistx" class="disc" style="display:none">送信機を切断する</button>
 <div class="hint">一覧では「STANDARD」で終わる名前を選んでください</div>
-<div class="hint">接続すると機器に付けた名前が大きく表示されるので、自分の機器か確認してください。違う種類を選ぶと自動で切断されます。</div>
+<div class="hint">接続すると機器に付けた名前が大きく表示されるので、自分の機器か確認してください。他の人の機器だったら切断して選び直してください。違う種類を選ぶと自動で切断されます。</div>
 </div>
+<button id="gonext-join" data-go="join" disabled>次へ：ゲーム参加</button>
+<div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
+</section>
 
+<section id="scr-rename" style="display:none">
+<div class="card"><h3>名称変更</h3>
+<div class="hint">機器の名前変更は事前設定ページで行います。ゲーム日前に自分の名前等へ変更しておくと、当日取り違えません。</div>
+<div class="hint warn">注意：このページで接続中の機器は、名称変更ページの候補に出ません。先にデバイス接続画面で切断してから進んでください。</div>
+</div>
+<a href="setup.html"><button>名称変更ページを開く</button></a>
+<button data-go="connect">デバイス接続へ戻る</button>
+</section>
 
-<div class="card">
+<section id="scr-join" style="display:none">
+<div class="card"><h3>ゲーム参加</h3>
 <input id="name" placeholder="自分の名前">
 <select id="team"><option value="A">チームA</option><option value="B">チームB</option></select>
-<button id="bjoin" disabled>3. 参加する（実機2台の接続後に押せます）</button>
+<button id="bjoin" disabled>参加する（実機2台の接続後に押せます）</button>
 <div>サーバー: <span id="srvst">未接続</span> / 自分: <span id="mest">-</span></div>
 <details><summary>サーバー設定</summary>
 <input id="server" placeholder="サーバーURL (wss://...)">
 </details>
 </div>
+<button data-go="connect">デバイス接続へ戻る</button>
+</section>
 
-<div class="card"><div class="big">HP <span id="hp">4</span></div>
+<section id="scr-status" style="display:none">
+<div class="card"><h3>現在のステータス</h3>
+<div class="big">HP <span id="hp">4</span></div>
 <div id="state">実機を接続してください</div></div>
-<div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
-<div class="card"><a href="setup.html" style="color:#6cf;font-size:18px">機器の名前変更はこちら（事前設定）</a></div>
+<button data-go="connect">デバイス接続を確認する</button>
+</section>
+
 <div class="card" id="log"></div>
+</main>
 <script>
 const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f7829babb7c';
 // factory name prefixes, built from char codes so the product name
@@ -91,7 +143,7 @@ function joinServer(){
     const m=JSON.parse(ev.data);
     if(m.type==='joined'){myId=m.playerId;myTeam=m.team;
       $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();
-      setState('待機中（本部の開始待ち）',null);}
+      setState('待機中（本部の開始待ち）',null);show('status');}
     if(m.type==='start')await startGame(m);
     if(m.type==='die'){await dieCmd();setState('死亡',false);}
     if(m.type==='end'){await dieCmd();
@@ -162,7 +214,7 @@ async function attachRx(promise){try{rx=await promise;$('brx').classList.remove(
   rx={};log('RX切断');bleStatus();updateJoinBtn();});
  await readDevName(rx,'レシーバー','rxname');
  }catch(e){log('RXエラー '+e);const el=$('rxname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}}
-$('brx').onclick=()=>attachRx(connect(RXS,TXS,[...P_RX,'RX-'],'それは送信機です。レシーバー（MRで終わる名前）を選んでください'));
+$('brx').onclick=()=>{localStorage.removeItem('odi-rx-off');attachRx(connect(RXS,TXS,[...P_RX,'RX-'],'それは送信機です。レシーバー（MRで終わる名前）を選んでください'));}
 async function attachTx(promise){try{tx=await promise;$('btx').classList.remove('reconnect');$('btx').textContent='2. 送信機接続';
  $('txst').textContent='接続済み '+tx.dev.name;log('TX接続: '+tx.dev.name);
  bleStatus();updateJoinBtn();
@@ -172,7 +224,7 @@ async function attachTx(promise){try{tx=await promise;$('btx').classList.remove(
   tx={};log('TX切断');bleStatus();updateJoinBtn();});
  await readDevName(tx,'送信機','txname');
  }catch(e){log('TXエラー '+e);const el=$('txname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}}
-$('btx').onclick=()=>attachTx(connect(TXS,RXS,[...P_TX,'TX-'],'それはレシーバーです。送信機（STANDARDで終わる名前）を選んでください'));
+$('btx').onclick=()=>{localStorage.removeItem('odi-tx-off');attachTx(connect(TXS,RXS,[...P_TX,'TX-'],'それはレシーバーです。送信機（STANDARDで終わる名前）を選んでください'));}
 
 // reload restore: auto rejoin + try known BLE devices without picker
 async function restore(){
@@ -184,8 +236,8 @@ async function restore(){
       const devs=await navigator.bluetooth.getDevices();
       const rxDev=devs.find(d=>d.name&&[...P_RX,'RX-'].some(p=>d.name.startsWith(p)));
       const txDev=devs.find(d=>d.name&&[...P_TX,'TX-'].some(p=>d.name.startsWith(p)));
-      if(rxDev)await attachRx(attach(rxDev,RXS,TXS,'それは送信機です'));
-      if(txDev)await attachTx(attach(txDev,TXS,RXS,'それはレシーバーです'));
+      if(rxDev&&localStorage.getItem('odi-rx-off')!=='1')await attachRx(attach(rxDev,RXS,TXS,'それは送信機です'));
+      if(txDev&&localStorage.getItem('odi-tx-off')!=='1')await attachTx(attach(txDev,TXS,RXS,'それはレシーバーです'));
     }
   }catch(e){log('自動再接続できませんでした。再接続ボタンを押してください');}
 }
@@ -203,11 +255,56 @@ async function startGame(m){
   await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0])); // revive
   await rx.c2.writeValueWithoutResponse(new Uint8Array([5,1]));  // LED on
   $('hp').textContent=4;setState('ゲーム中',true);
-  log('開始コマンド送信');
+  log('開始コマンド送信');show('status');
 }
 async function dieCmd(){
   if(rx.c2)try{await rx.c2.writeValueWithoutResponse(new Uint8Array([10,1]));}catch(e){}
 }
 updateJoinBtn();
+
+// ---- v11 navigation ----
+const SCREENS=['top','connect','rename','join','status'];
+const LABELS={top:'TOP',connect:'デバイス接続',rename:'名称変更',join:'ゲーム参加',status:'現在のステータス'};
+let cur='top';
+function show(s){
+  cur=s;
+  SCREENS.forEach(x=>$('scr-'+x).style.display=(x===s?'block':'none'));
+  const idx=SCREENS.indexOf(s);
+  $('crumb').innerHTML=SCREENS.slice(0,idx+1).map((x,i)=>
+    (i?'<span class="sep">＞</span>':'')+
+    (x===s?'<b>'+LABELS[x]+'</b>':'<a href="#" data-go="'+x+'">'+LABELS[x]+'</a>')
+  ).join('');
+  document.querySelectorAll('#crumb a').forEach(a=>a.onclick=e=>{e.preventDefault();show(a.dataset.go);});
+  $('menu').style.display='none';
+  window.scrollTo(0,0);
+}
+document.querySelectorAll('[data-go]').forEach(el=>{
+  if(el.closest('#crumb'))return;
+  el.addEventListener('click',e=>{if(el.tagName==='A')e.preventDefault();show(el.dataset.go);});
+});
+$('burger').onclick=()=>{const m=$('menu');m.style.display=(m.style.display==='block'?'none':'block');};
+// disconnect buttons: also stop auto-reconnect until manual connect
+function disconnect(kind){
+  const dev=kind==='rx'?rx:tx;
+  localStorage.setItem('odi-'+kind+'-off','1');
+  try{if(dev.dev&&dev.dev.gatt)dev.dev.gatt.disconnect();}catch(e){}
+  log((kind==='rx'?'レシーバー':'送信機')+'を切断しました');
+}
+$('bdisrx').onclick=()=>disconnect('rx');
+$('bdistx').onclick=()=>disconnect('tx');
+function syncConnUI(){
+  $('bdisrx').style.display=rx.c1?'block':'none';
+  $('bdistx').style.display=tx.c1?'block':'none';
+  $('brx').style.display=rx.c1?'none':'block';
+  $('btx').style.display=tx.c1?'none':'block';
+  const both=!!rx.c1&&!!tx.c1;
+  $('gonext-join').disabled=!both;
+  $('topst').textContent=
+    'レシーバー：'+(rx.c1?'接続済み':'未接続')+' ／ 送信機：'+(tx.c1?'接続済み':'未接続')+
+    ' ／ 参加：'+(joined?'参加済み':'未参加');
+}
+setInterval(syncConnUI,500);
+
+show(localStorage.getItem('odi-joined')==='1'?'status':'top');
 restore();
 </script></body></html>
