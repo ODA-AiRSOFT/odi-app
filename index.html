@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v20</span>
+<body><header><span class="ttl">odi</span><span class="ver">v22</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -127,8 +127,8 @@ const P_RX=[String.fromCharCode(66,50,105,77,82),String.fromCharCode(66,50,73,77
 const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fromCharCode(66,50,105,83,116,100),String.fromCharCode(66,50,73,83,84,68)];
 let rx={},tx={},ws=null,myId=null,myTeam=null,myKey=null,joined=false,pingTimer=null,joinPressed=false;
 let myFriendly=[]; // shooter ids treated as friendly (incl. self), set at game start
-let endsAt=null,clockOffset=0,curPhase='lobby';
-let roles=[{id:'infantry',name:'歩兵',medic:false,selfHeal:false},{id:'medic',name:'メディック',medic:true,selfHeal:false}];
+let endsAt=null,clockOffset=0,curPhase='lobby',myStatus='alive',myMedic=false;
+let roles=[{id:'platoon-leader',name:'小隊長',medic:false,selfHeal:false},{id:'squad-leader',name:'分隊長',medic:false,selfHeal:false},{id:'rifleman',name:'ライフルマン',medic:false,selfHeal:false},{id:'sniper',name:'狙撃手',medic:false,selfHeal:false},{id:'machine-gunner',name:'機関銃手',medic:false,selfHeal:false},{id:'fo-medic',name:'FOメディック',medic:true,selfHeal:false}];
 // v19: the saved role id is the source of truth for the join screen.
 // The role master arrives asynchronously, so until it does the select
 // only holds placeholder options; never let that placeholder value
@@ -367,6 +367,10 @@ async function attachRx(promise){try{rx=await promise;$('brx').classList.remove(
  rx.c3.addEventListener('characteristicvaluechanged',e=>{
   const v=onNotify('レシーバー',e,'rxname');
   if(v[0]===0){ // damage: [0, shooterHi, shooterLo, damage]
+    // before game start (and after end) hits must not move the game:
+    // log only, never report to the server (server also rejects them)
+    if(curPhase!=='playing'){log('開始前の被弾を無視');return;}
+    if(myStatus!=='alive'){log('ケガ中・退場中の被弾を無視');return;}
     const shooter=((v[1]<<2)|v[2])&0x1ff;
     // backup filter: self (and friendly when FF off) never counts,
     // even if the receiver bitmap did not suppress the notification
