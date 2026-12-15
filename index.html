@@ -9,7 +9,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .dead{color:#f66}.alive{color:#6f6}.hint{font-size:14px;color:#bbb}
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}</style></head>
-<body><h2>odi <span style="font-size:14px;color:#888">v8</span></h2>
+<body><h2>odi <span style="font-size:14px;color:#888">v9</span></h2>
 
 <div class="card">
 <div>レシーバー: <span id="rxst">未接続</span></div>
@@ -36,13 +36,14 @@ details{color:#888;font-size:14px}</style></head>
 
 <div class="card"><div class="big">HP <span id="hp">4</span></div>
 <div id="state">実機を接続してください</div></div>
+<div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
 <div class="card" id="log"></div>
 <script>
 const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f7829babb7c';
 // factory name prefixes, built from char codes so the product name
 // does not appear in the published source
 const P_RX=[String.fromCharCode(66,50,105,77,82),String.fromCharCode(66,50,73,77,82)];
-const P_TX=String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68);
+const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fromCharCode(66,50,105,83,116,100),String.fromCharCode(66,50,73,83,84,68)];
 let rx={},tx={},ws=null,myId=null,myTeam=null,joined=false,pingTimer=null;
 const $=id=>document.getElementById(id);
 const log=m=>{$('log').textContent+=m+'\n'};
@@ -144,7 +145,7 @@ $('brx').onclick=async()=>{try{rx=await connect(RXS,TXS,[...P_RX,'RX-'],'それ�
   rx={};log('RX切断');bleStatus();updateJoinBtn();});
  await readDevName(rx,'レシーバー','rxname');
  }catch(e){log('RXエラー '+e);const el=$('rxname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}};
-$('btx').onclick=async()=>{try{tx=await connect(TXS,RXS,[P_TX,'TX-'],'それはレシーバーです。送信機（STANDARDで終わる名前）を選んでください');
+$('btx').onclick=async()=>{try{tx=await connect(TXS,RXS,[...P_TX,'TX-'],'それはレシーバーです。送信機（STANDARDで終わる名前）を選んでください');
  $('txst').textContent='接続済み '+tx.dev.name;log('TX接続: '+tx.dev.name);
  bleStatus();updateJoinBtn();
  tx.c3.addEventListener('characteristicvaluechanged',e=>onNotify('送信機',e,'txname'));
