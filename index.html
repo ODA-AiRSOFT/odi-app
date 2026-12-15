@@ -1,26 +1,144 @@
 <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>odi</title>
-<style>body{font-family:sans-serif;margin:0;background:#111;color:#eee}
-main{margin:16px}
-header{display:flex;align-items:center;gap:10px;background:#1c1c1c;padding:12px 16px;position:sticky;top:0}
-header .ttl{font-size:20px;font-weight:bold}
-header .ver{font-size:13px;color:#888}
-#burger{margin-left:auto;width:auto;font-size:22px;padding:6px 14px;background:#333}
-#menu{display:none;background:#1c1c1c;padding:0 16px 12px}
-#menu a{display:block;color:#eee;text-decoration:none;font-size:18px;padding:12px 4px;border-top:1px solid #333}
-#crumb{padding:10px 16px 0;font-size:15px;color:#bbb}
-#crumb a{color:#6cf;text-decoration:none}
-#crumb .sep{margin:0 6px;color:#666}
-button{font-size:18px;padding:14px 20px;margin:6px 0;width:100%;border-radius:10px;border:0;background:#2a7;color:#fff}
-button:disabled{background:#555}.card{background:#222;border-radius:12px;padding:14px;margin:10px 0}
-.big{font-size:40px;font-weight:bold}#log{font-size:13px;white-space:pre-wrap;color:#9c9}
-input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0;border-radius:8px;border:0}
-.dead{color:#f66}button.reconnect{background:#d80}button.disc{background:#a33}.alive{color:#6f6}.hint{font-size:14px;color:#bbb}
-.devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
-details{color:#888;font-size:14px}
-h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v23</span>
+<style>
+:root{--ink:#eaf4ff;--muted:#a9c8e8;--label:#8fb9e4;--line:rgba(140,190,255,.35);
+--ok:#7ce8b0;--ng:#ffb3a7;--amber:#ffd9a0}
+*{box-sizing:border-box}
+html{background:#081020}
+body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;
+margin:0;color:var(--ink);font-size:17px;line-height:1.55;min-height:100vh;
+background:linear-gradient(160deg,#0a1424 0%,#0d1d38 55%,#081020 100%) fixed;
+-webkit-font-smoothing:antialiased;overflow-x:hidden}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:
+ linear-gradient(115deg,transparent 62%,rgba(90,170,255,.10) 62.2%,transparent 63%),
+ linear-gradient(65deg,transparent 30%,rgba(90,170,255,.08) 30.2%,transparent 31%),
+ linear-gradient(160deg,transparent 78%,rgba(90,170,255,.12) 78.2%,transparent 79%),
+ radial-gradient(circle at 82% 8%,rgba(60,150,255,.35),transparent 42%)}
+header,nav#menu,#crumb,.connwrap,main{position:relative;z-index:1}
+main{margin:0 auto;padding:14px 16px 40px;max-width:820px;width:100%}
+header{display:flex;align-items:center;gap:12px;max-width:820px;margin:0 auto;
+padding:14px 16px 10px}
+header .ttl{font-size:20px;font-weight:200;letter-spacing:.34em;color:#fff;
+text-shadow:0 0 14px rgba(90,180,255,.9)}
+header .ttl b{color:#6fc2ff;font-weight:200}
+header .ver{font-size:12px;color:var(--label);letter-spacing:.14em;
+border:1px solid var(--line);padding:1px 8px}
+#burger{margin-left:auto;width:auto;min-height:44px;font-size:19px;padding:4px 16px;margin-top:0;margin-bottom:0}
+#menu{display:none;max-width:820px;margin:0 auto;padding:0 16px 8px}
+#menu a{display:block;color:var(--ink);text-decoration:none;font-size:17px;font-weight:300;
+letter-spacing:.1em;padding:14px 2px;border-top:1px solid rgba(140,190,255,.22)}
+#menu a:active{color:#8fe3ff}
+#crumb{max-width:820px;margin:0 auto;padding:10px 16px 0;font-size:13px;color:var(--muted);
+letter-spacing:.08em}
+#crumb a{color:#8fe3ff;text-decoration:none}
+#crumb b{color:#fff;font-weight:400}
+#crumb .sep{margin:0 7px;color:#5f84ab}
+button{font:inherit;font-size:18px;font-weight:300;letter-spacing:.18em;min-height:58px;
+padding:13px 16px;margin:6px 0;width:100%;cursor:pointer;color:#eaf4ff;
+background:rgba(20,60,110,.55);border:1px solid rgba(140,200,255,.6);
+clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%)}
+button.primary,#bjoin,#bstart,#bpass,#renamesubmit,#baddrole{
+background:linear-gradient(90deg,rgba(30,110,200,.85),rgba(60,160,255,.6));
+box-shadow:0 0 18px rgba(70,160,255,.45);color:#fff}
+button:active{filter:brightness(1.35)}
+button:disabled{background:rgba(30,50,80,.4);border-color:rgba(140,190,255,.2);
+color:#6d8cae;box-shadow:none;cursor:default}
+button.ghost,button.reconnect{background:rgba(140,190,255,.07)}
+button.disc,button.end{background:rgba(120,40,40,.35);border-color:rgba(255,150,140,.55);color:#ffd9d2}
+.card{background:rgba(140,190,255,.07);border:1px solid var(--line);
+clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%);
+padding:18px;margin:12px 0}
+h3{margin:0 0 14px;font-size:15px;font-weight:300;letter-spacing:.3em;color:#fff;line-height:1.4}
+input,select{font:inherit;font-size:18px;padding:13px 12px;width:100%;margin:5px 0 12px;
+border:1px solid var(--line);background:rgba(8,20,40,.55);color:var(--ink);min-height:54px;
+clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
+input:focus,select:focus{outline:1px solid #7cc4ff;outline-offset:0}
+input::placeholder{color:#6d8cae}
+.flabel{display:block;font-size:12px;letter-spacing:.2em;color:var(--label);margin-top:8px}
+.hint{font-size:14px;color:var(--muted);line-height:1.65;margin:8px 0}
+.warn{color:var(--ng);font-weight:600}
+.alive{color:var(--ok)}
+.dead{color:var(--ng)}
+details{color:var(--muted);font-size:14px;margin-top:10px}
+summary{padding:8px 0;cursor:pointer}
+a{text-decoration:none}
+#gate{max-width:420px;margin:8vh auto 0}
+#gate input{width:100%;font-size:26px;text-align:center;letter-spacing:.35em;margin:10px 0}
+#gate button{width:100%}
+#gateerr{color:var(--ng);min-height:1.4em;font-weight:600}
+#srvbig{font-size:20px;font-weight:300;letter-spacing:.08em}
+.logo{font-size:56px;font-weight:200;letter-spacing:.34em;line-height:1;color:#fff;
+text-shadow:0 0 22px rgba(90,180,255,.95);margin:26px 0 10px}
+.logo b{color:#6fc2ff;font-weight:200}
+.tagline{color:var(--muted);font-size:15px;margin-bottom:22px}
+.connwrap{max-width:820px;margin:12px auto 0;padding:0 16px;width:100%}
+.conncard{background:rgba(140,190,255,.07);border:1px solid var(--line);
+clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%);
+padding:14px 18px}
+#connbar{font-size:15px;letter-spacing:.04em;line-height:1.7}
+.big{font-size:88px;font-weight:200;line-height:1.05;text-align:center;color:#fff;
+text-shadow:0 0 26px rgba(90,180,255,.95)}
+.big span{color:#8fe3ff}
+.hplabel{text-align:center;font-size:12px;letter-spacing:.24em;color:var(--label)}
+#state{font-size:32px;font-weight:300;letter-spacing:.18em;text-align:center;margin:8px 0;
+color:#8fe3ff;text-shadow:0 0 16px rgba(90,200,255,.8)}
+#state.dead{color:var(--ng);text-shadow:0 0 16px rgba(255,120,100,.7)}
+#state.alive{color:#8fe3ff}
+.statmeta{text-align:center;font-size:17px;color:var(--muted);margin-top:6px}
+.statmeta .tag{display:inline-block;border:1px solid #7cc4ff;color:#bfe2ff;
+padding:2px 12px;font-size:14px;letter-spacing:.1em;margin:0 3px}
+.devname{font-size:28px;font-weight:400;margin:6px 0 4px;letter-spacing:.02em;word-break:break-all;color:#fff}
+.devlabel{font-size:12px;letter-spacing:.22em;color:var(--label);margin-top:18px}
+.devlabel:first-of-type{margin-top:0}
+#log{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;
+white-space:pre-wrap;color:#7fa3c9;max-height:220px;overflow:auto}
+#renamemodal .card{box-shadow:0 0 40px rgba(60,150,255,.4);background:rgba(10,24,46,.97)}
+/* HQ tabs */
+.tabs{display:flex;gap:8px;margin:12px 0}
+.tabs button{flex:1;width:auto;min-height:52px;font-size:16px;letter-spacing:.14em;
+background:rgba(140,190,255,.07);color:var(--muted);margin:0}
+.tabs button.on{background:rgba(70,160,255,.4);color:#fff;box-shadow:inset 0 0 0 1px #7cc4ff,0 0 14px rgba(70,160,255,.4)}
+#summary{font-size:17px;margin-top:10px;letter-spacing:.04em}
+#remain{font-size:32px;font-weight:200;letter-spacing:.1em;margin-top:6px;color:#fff;
+text-shadow:0 0 16px rgba(90,180,255,.8);font-variant-numeric:tabular-nums}
+.rule{display:flex;align-items:center;gap:12px;margin:12px 0;font-size:16px;flex-wrap:wrap}
+.rule label{flex:1;min-width:150px}
+.rule input{width:120px;margin:0;text-align:center}
+.ffrow{margin:14px 0 4px;font-size:16px}
+.ffrow input,.rule input[type=checkbox]{width:auto;min-height:0;transform:scale(1.5);
+margin:0 12px 0 2px;vertical-align:middle;clip-path:none}
+.pcard{background:rgba(140,190,255,.07);border:1px solid var(--line);
+clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%);
+padding:14px 16px;margin:10px 0}
+.pcard.off{opacity:.55}
+.phead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.pname{font-size:20px;color:#fff;word-break:break-all}
+.pstate{margin-left:auto;font-size:16px;letter-spacing:.1em}
+.pmeta{color:var(--muted);font-size:14px;margin:4px 0 8px;line-height:1.6}
+.prow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.prow select{width:auto;flex:1;min-width:104px;margin:4px 0;min-height:48px;font-size:16px;padding:9px}
+.prow button{width:auto;flex:1;min-width:96px;min-height:48px;font-size:15px;letter-spacing:.06em;margin:4px 0;padding:9px 8px}
+.prow button.hpbtn{flex:0 0 52px;min-width:52px;font-size:19px}
+.prow button.kill{background:rgba(120,40,40,.35);border-color:rgba(255,150,140,.55);color:#ffd9d2}
+.prow button.revive{background:linear-gradient(90deg,rgba(30,110,200,.85),rgba(60,160,255,.6));color:#fff}
+.prow button.del{color:var(--muted)}
+.roleitem{padding:14px 0;border-bottom:1px solid rgba(140,190,255,.22)}
+.roleitem input[type=text]{margin:0 0 8px}
+.roleitem .rule{margin:6px 0}
+.roleitem .rule input[type=number]{width:96px}
+button.delrole{background:rgba(120,40,40,.35);border-color:rgba(255,150,140,.55);color:#ffd9d2;
+width:auto;min-height:48px;font-size:15px;padding:9px 18px}
+@media (max-width:400px){
+ main{padding:12px 12px 36px}
+ .card{padding:15px 14px}
+ .logo{font-size:46px}
+ .big{font-size:76px}
+ button{font-size:17px;letter-spacing:.12em}
+ .devname{font-size:25px}
+}
+</style></head>
+<body><header><span class="ttl">odi<b>.</b></span><span class="ver">v25</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -31,32 +149,33 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <a href="hq.html?openExternalBrowser=1">本部画面</a>
 </nav>
 <div id="crumb"></div>
-<div class="card" style="margin:10px 16px 0">
+<div class="connwrap"><div class="conncard">
 <div id="connbar">接続状態を確認中…</div>
 <button id="breload" class="reconnect">再接続（ページ再読み込み）</button>
 <div class="hint">つながらない・切れた時はこのボタンで読み込み直してください。参加と役割は復元されます。</div>
-</div>
+</div></div>
 <main>
 
 <section id="scr-top">
-<div class="card"><h3>TOP</h3>
-<div id="topst" class="hint">状態を確認中…</div></div>
-<button data-go="connect">デバイス接続へ</button>
-<button data-go="rename">名称確認・変更</button>
-<button data-go="status">現在のステータス</button>
+<div class="logo">odi<b>.</b></div>
+<div class="tagline">事前打ち合わせなしで、当日そのまま遊べるミニマムミルシム。</div>
+<div class="card"><div id="topst" class="hint">状態を確認中…</div></div>
+<button class="primary" data-go="connect">ゲームに参加する（デバイス接続へ）</button>
+<button class="ghost" data-go="rename">名称確認・変更</button>
+<button class="ghost" data-go="status">現在のステータス</button>
 <div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
 </section>
 
 <section id="scr-connect" style="display:none">
 <div class="card"><h3>デバイス接続</h3>
-<div>レシーバー: <span id="rxst">未接続</span></div>
+<div class="devlabel">レシーバー ／ <span id="rxst">未接続</span></div>
 <div class="devname" id="rxname">レシーバー：-</div>
 <button id="brx">1. レシーバー接続</button>
 <button id="bdisrx" class="disc" style="display:none">レシーバーを切断する</button>
 <div class="hint" id="rxcode"></div>
 <button id="bmemrx" class="reconnect" style="display:none">このレシーバーを自分の機器として記憶する</button>
 <div class="hint">一覧では「MR」で終わる名前を選んでください</div>
-<div>送信機: <span id="txst">未接続</span></div>
+<div class="devlabel">送信機 ／ <span id="txst">未接続</span></div>
 <div class="devname" id="txname">送信機：-</div>
 <button id="btx">2. 送信機接続</button>
 <button id="bdistx" class="disc" style="display:none">送信機を切断する</button>
@@ -77,21 +196,24 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 </div>
 <div class="card">
 <div class="devname" id="rxname2">レシーバー：-</div>
-<button id="bnamerx" disabled>レシーバーの名前を変更</button>
+<button id="bnamerx" class="ghost" disabled>レシーバーの名前を変更</button>
 </div>
 <div class="card">
 <div class="devname" id="txname2">送信機：-</div>
-<button id="bnametx" disabled>送信機の名前を変更</button>
+<button id="bnametx" class="ghost" disabled>送信機の名前を変更</button>
 </div>
 <div class="hint">変更すると読み戻して、大きな表示が新しい名前になります。確認できたら次へ進んでください。接続は切れません。</div>
 <button data-go="join">次へ：ゲーム参加</button>
-<button data-go="connect">デバイス接続へ戻る</button>
+<button class="ghost" data-go="connect">デバイス接続へ戻る</button>
 </section>
 
 <section id="scr-join" style="display:none">
 <div class="card"><h3>ゲーム参加</h3>
-<input id="name" placeholder="自分の名前">
+<label class="flabel" for="name">自分の名前</label>
+<input id="name" placeholder="例：さとう">
+<label class="flabel" for="team">チーム</label>
 <select id="team"><option value="A">チームA</option><option value="B">チームB</option></select>
+<label class="flabel" for="role">役割</label>
 <select id="role"></select>
 <div class="hint">役割は本部の役割マスタから選べます。攻撃力やメディック可否は役割で決まります。</div>
 <button id="bjoin" disabled>参加する（実機2台の接続後に押せます）</button>
@@ -101,23 +223,26 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <input id="server" placeholder="サーバーURL (wss://...)">
 </details>
 </div>
-<button data-go="rename">名称確認・変更へ戻る</button>
+<button class="ghost" data-go="rename">名称確認・変更へ戻る</button>
 </section>
 
 <section id="scr-status" style="display:none">
 <div class="card"><h3>現在のステータス</h3>
-<div class="big">HP <span id="hp">4</span></div>
-<div style="font-size:22px">チーム <span id="myteam">-</span> ／ 役割 <span id="myrole">-</span> ／ <span id="remain">残り時間 -</span></div>
-<div class="hint">HPはメディックに回復してもらえる残り回数です。撃たれるとケガになり、HPが0の状態で撃たれると退場です。</div>
-<div id="state">実機を接続してください</div></div>
+<div class="statmeta"><span class="tag" id="myteam">チーム -</span><span class="tag" id="myrole">役割 -</span></div>
+<div id="state">実機を接続してください</div>
+<div class="hplabel">HP（回復可能回数）</div>
+<div class="big"><span id="hp">4</span></div>
+<div class="statmeta" id="remain">残り時間 -</div>
+<div class="hint">HPはメディックに回復してもらえる残り回数です。撃たれるとケガになり、HPが0の状態で撃たれると退場です。画面はつけっぱなしにしてください。</div>
+</div>
 <div class="card" id="mediccard" style="display:none"><h3>ケガ中（復帰操作）</h3>
 <div class="hint">復帰させる人のボタンを押してください。</div>
 <div id="injuredlist"></div></div>
-<button data-go="connect">デバイス接続を確認する</button>
+<button class="ghost" data-go="connect">デバイス接続を確認する</button>
 </section>
 
-<div id="renamemodal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50">
-<div class="card" style="margin:20vh 16px 0">
+<div id="renamemodal" style="display:none;position:fixed;inset:0;background:rgba(16,32,48,.48);z-index:50">
+<div class="card" style="margin:16vh auto 0;max-width:440px">
 <h3 id="renametitle">名前を変更</h3>
 <div class="hint" id="renamecur"></div>
 <input id="renameinput" placeholder="新しい名前（例: さとう）">
