@@ -20,12 +20,12 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v11</span>
+<body><header><span class="ttl">odi</span><span class="ver">v12</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
 <a href="#" data-go="connect">デバイス接続</a>
-<a href="#" data-go="rename">名称変更</a>
+<a href="setup.html">名称変更</a>
 <a href="#" data-go="join">ゲーム参加</a>
 <a href="#" data-go="status">現在のステータス</a>
 <a href="hq.html">本部画面</a>
@@ -37,7 +37,7 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <div class="card"><h3>TOP</h3>
 <div id="topst" class="hint">状態を確認中…</div></div>
 <button data-go="connect">デバイス接続へ</button>
-<button data-go="rename">名称変更（事前設定）</button>
+<a href="setup.html"><button>名称変更（事前設定）</button></a>
 <button data-go="status">現在のステータス</button>
 <div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
 </section>
@@ -56,24 +56,18 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <div class="hint">一覧では「STANDARD」で終わる名前を選んでください</div>
 <div class="hint">接続すると機器に付けた名前が大きく表示されるので、自分の機器か確認してください。他の人の機器だったら切断して選び直してください。違う種類を選ぶと自動で切断されます。</div>
 </div>
-<button id="gonext-join" data-go="join" disabled>次へ：ゲーム参加</button>
+<a href="setup.html"><button id="gonext-rename" disabled>次へ：名称変更</button></a>
+<button data-go="join">名称変更は済んでいる：ゲーム参加へ</button>
 <div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
 </section>
 
-<section id="scr-rename" style="display:none">
-<div class="card"><h3>名称変更</h3>
-<div class="hint">機器の名前変更は事前設定ページで行います。ゲーム日前に自分の名前等へ変更しておくと、当日取り違えません。</div>
-<div class="hint warn">注意：このページで接続中の機器は、名称変更ページの候補に出ません。先にデバイス接続画面で切断してから進んでください。</div>
-</div>
-<a href="setup.html"><button>名称変更ページを開く</button></a>
-<button data-go="connect">デバイス接続へ戻る</button>
-</section>
 
 <section id="scr-join" style="display:none">
 <div class="card"><h3>ゲーム参加</h3>
 <input id="name" placeholder="自分の名前">
 <select id="team"><option value="A">チームA</option><option value="B">チームB</option></select>
 <button id="bjoin" disabled>参加する（実機2台の接続後に押せます）</button>
+<div id="joinconn" class="hint">実機の接続状態を確認中…</div>
 <div>サーバー: <span id="srvst">未接続</span> / 自分: <span id="mest">-</span></div>
 <details><summary>サーバー設定</summary>
 <input id="server" placeholder="サーバーURL (wss://...)">
@@ -97,7 +91,7 @@ const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f
 // does not appear in the published source
 const P_RX=[String.fromCharCode(66,50,105,77,82),String.fromCharCode(66,50,73,77,82)];
 const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fromCharCode(66,50,105,83,116,100),String.fromCharCode(66,50,73,83,84,68)];
-let rx={},tx={},ws=null,myId=null,myTeam=null,joined=false,pingTimer=null;
+let rx={},tx={},ws=null,myId=null,myTeam=null,joined=false,pingTimer=null,joinPressed=false;
 const $=id=>document.getElementById(id);
 const log=m=>{$('log').textContent+=m+'\n'};
 $('server').value=new URLSearchParams(location.search).get('server')
@@ -116,6 +110,10 @@ function bleStatus(){sendWs({type:'ble',rx:!!rx.c1,tx:!!tx.c1})}
 function updateJoinBtn(){
   const ready=!!rx.c1&&!!tx.c1&&$('name').value.trim()!==''&&!joined;
   $('bjoin').disabled=!ready;
+  $('bjoin').textContent=joined?'参加済みです':
+    (!rx.c1||!tx.c1)?'参加する（実機2台の接続後に押せます）':
+    ($('name').value.trim()==='')?'参加する（名前を入力してください）':'参加する';
+  $('joinconn').textContent='レシーバー：'+(rx.c1?'接続済み':'未接続')+' ／ 送信機：'+(tx.c1?'接続済み':'未接続');
   if(!joined)$('state').textContent=
     (!rx.c1||!tx.c1)?'実機を接続してください':
     ($('name').value.trim()==='')?'名前を入力してください':'参加できます';
@@ -143,7 +141,7 @@ function joinServer(){
     const m=JSON.parse(ev.data);
     if(m.type==='joined'){myId=m.playerId;myTeam=m.team;
       $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();
-      setState('待機中（本部の開始待ち）',null);show('status');}
+      setState('待機中（本部の開始待ち）',null);if(joinPressed){joinPressed=false;show('status');}}
     if(m.type==='start')await startGame(m);
     if(m.type==='die'){await dieCmd();setState('死亡',false);}
     if(m.type==='end'){await dieCmd();
@@ -155,7 +153,7 @@ function joinServer(){
     }
   };
 }
-$('bjoin').onclick=joinServer;
+$('bjoin').onclick=()=>{joinPressed=true;joinServer();};
 function setState(t,alive){$('state').textContent=t;
   $('state').className=alive===null?'':(alive?'alive':'dead');}
 
@@ -262,18 +260,24 @@ async function dieCmd(){
 }
 updateJoinBtn();
 
-// ---- v11 navigation ----
-const SCREENS=['top','connect','rename','join','status'];
-const LABELS={top:'TOP',connect:'デバイス接続',rename:'名称変更',join:'ゲーム参加',status:'現在のステータス'};
+// ---- v12 navigation ----
+const SCREENS=['top','connect','join','status'];
+const LABELS={top:'TOP',connect:'デバイス接続',join:'ゲーム参加',status:'現在のステータス'};
+const CRUMB=['top','connect','rename','join','status'];
+const CLABELS={top:'TOP',connect:'デバイス接続',rename:'名称変更',join:'ゲーム参加',status:'現在のステータス'};
 let cur='top';
 function show(s){
   cur=s;
   SCREENS.forEach(x=>$('scr-'+x).style.display=(x===s?'block':'none'));
-  const idx=SCREENS.indexOf(s);
-  $('crumb').innerHTML=SCREENS.slice(0,idx+1).map((x,i)=>
+  const idx=CRUMB.indexOf(s);
+  $('crumb').innerHTML=CRUMB.slice(0,idx+1).map((x,i)=>
     (i?'<span class="sep">＞</span>':'')+
-    (x===s?'<b>'+LABELS[x]+'</b>':'<a href="#" data-go="'+x+'">'+LABELS[x]+'</a>')
+    (x===s?'<b>'+CLABELS[x]+'</b>':
+     x==='rename'?'<a href="setup.html">'+CLABELS[x]+'</a>':
+     '<a href="#" data-go="'+x+'">'+CLABELS[x]+'</a>')
   ).join('');
+  localStorage.setItem('odi-screen',s);
+  if(location.hash!=='#'+s)history.replaceState(null,'','#'+s);
   document.querySelectorAll('#crumb a').forEach(a=>a.onclick=e=>{e.preventDefault();show(a.dataset.go);});
   $('menu').style.display='none';
   window.scrollTo(0,0);
@@ -298,13 +302,14 @@ function syncConnUI(){
   $('brx').style.display=rx.c1?'none':'block';
   $('btx').style.display=tx.c1?'none':'block';
   const both=!!rx.c1&&!!tx.c1;
-  $('gonext-join').disabled=!both;
+  $('gonext-rename').disabled=!both;
   $('topst').textContent=
     'レシーバー：'+(rx.c1?'接続済み':'未接続')+' ／ 送信機：'+(tx.c1?'接続済み':'未接続')+
     ' ／ 参加：'+(joined?'参加済み':'未参加');
 }
-setInterval(syncConnUI,500);
+setInterval(()=>{syncConnUI();updateJoinBtn();},500);
 
-show(localStorage.getItem('odi-joined')==='1'?'status':'top');
+const initScr=(location.hash||'').slice(1);
+show(SCREENS.includes(initScr)?initScr:(SCREENS.includes(localStorage.getItem('odi-screen'))?localStorage.getItem('odi-screen'):'top'));
 restore();
 </script></body></html>
