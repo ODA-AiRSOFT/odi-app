@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v22</span>
+<body><header><span class="ttl">odi</span><span class="ver">v23</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -28,9 +28,14 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <a href="#" data-go="rename">名称確認・変更</a>
 <a href="#" data-go="join">ゲーム参加</a>
 <a href="#" data-go="status">現在のステータス</a>
-<a href="hq.html">本部画面</a>
+<a href="hq.html?openExternalBrowser=1">本部画面</a>
 </nav>
 <div id="crumb"></div>
+<div class="card" style="margin:10px 16px 0">
+<div id="connbar">接続状態を確認中…</div>
+<button id="breload" class="reconnect">再接続（ページ再読み込み）</button>
+<div class="hint">つながらない・切れた時はこのボタンで読み込み直してください。参加と役割は復元されます。</div>
+</div>
 <main>
 
 <section id="scr-top">
@@ -48,11 +53,15 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <div class="devname" id="rxname">レシーバー：-</div>
 <button id="brx">1. レシーバー接続</button>
 <button id="bdisrx" class="disc" style="display:none">レシーバーを切断する</button>
+<div class="hint" id="rxcode"></div>
+<button id="bmemrx" class="reconnect" style="display:none">このレシーバーを自分の機器として記憶する</button>
 <div class="hint">一覧では「MR」で終わる名前を選んでください</div>
 <div>送信機: <span id="txst">未接続</span></div>
 <div class="devname" id="txname">送信機：-</div>
 <button id="btx">2. 送信機接続</button>
 <button id="bdistx" class="disc" style="display:none">送信機を切断する</button>
+<div class="hint" id="txcode"></div>
+<button id="bmemtx" class="reconnect" style="display:none">この送信機を自分の機器として記憶する</button>
 <div class="hint">一覧では「STANDARD」で終わる名前を選んでください</div>
 <div class="hint">接続すると機器に付けた名前が大きく表示されるので、自分の機器か確認してください。他の人の機器だったら切断して選び直してください。違う種類を選ぶと自動で切断されます。</div>
 </div>
@@ -98,7 +107,7 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <section id="scr-status" style="display:none">
 <div class="card"><h3>現在のステータス</h3>
 <div class="big">HP <span id="hp">4</span></div>
-<div style="font-size:22px">役割 <span id="myrole">-</span> ／ <span id="remain">残り時間 -</span></div>
+<div style="font-size:22px">チーム <span id="myteam">-</span> ／ 役割 <span id="myrole">-</span> ／ <span id="remain">残り時間 -</span></div>
 <div class="hint">HPはメディックに回復してもらえる残り回数です。撃たれるとケガになり、HPが0の状態で撃たれると退場です。</div>
 <div id="state">実機を接続してください</div></div>
 <div class="card" id="mediccard" style="display:none"><h3>ケガ中（復帰操作）</h3>
@@ -128,7 +137,7 @@ const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fro
 let rx={},tx={},ws=null,myId=null,myTeam=null,myKey=null,joined=false,pingTimer=null,joinPressed=false;
 let myFriendly=[]; // shooter ids treated as friendly (incl. self), set at game start
 let endsAt=null,clockOffset=0,curPhase='lobby',myStatus='alive',myMedic=false;
-let roles=[{id:'platoon-leader',name:'小隊長',medic:false,selfHeal:false},{id:'squad-leader',name:'分隊長',medic:false,selfHeal:false},{id:'rifleman',name:'ライフルマン',medic:false,selfHeal:false},{id:'sniper',name:'狙撃手',medic:false,selfHeal:false},{id:'machine-gunner',name:'機関銃手',medic:false,selfHeal:false},{id:'fo-medic',name:'FOメディック',medic:true,selfHeal:false}];
+let roles=[{id:'platoon-leader',name:'小隊長',medic:false,selfHeal:false},{id:'squad-leader',name:'分隊長',medic:false,selfHeal:false},{id:'rifleman',name:'ライフルマン',medic:false,selfHeal:false},{id:'sniper',name:'狙撃手',medic:false,selfHeal:false},{id:'machine-gunner',name:'機関銃手',medic:false,selfHeal:false},{id:'fo',name:'FO',medic:false,selfHeal:false},{id:'medic',name:'メディック',medic:true,selfHeal:false}];
 // v19: the saved role id is the source of truth for the join screen.
 // The role master arrives asynchronously, so until it does the select
 // only holds placeholder options; never let that placeholder value
@@ -225,7 +234,8 @@ function joinServer(){
     const m=JSON.parse(ev.data);
     if(m.type==='joined'){myId=m.playerId;myTeam=m.team;myKey=m.key||myKey;
       syncRoleFromServer(m.roleId);
-      $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();
+      $('mest').textContent=`チーム${m.team} #${m.playerId}`;
+      $('myteam').textContent='チーム'+m.team;bleStatus();
       setState('待機中（本部の開始待ち）',null);if(joinPressed){joinPressed=false;show('status');}}
     if(m.type==='roles'&&Array.isArray(m.roles)&&m.roles.length){roles=m.roles;renderRoles();}
     if(m.type==='start')await startGame(m);
@@ -251,6 +261,7 @@ function joinServer(){
       if(Array.isArray(m.roles)&&m.roles.length){roles=m.roles;renderRoles();}
       const me=m.players.find(p=>myKey?p.key===myKey:(p.playerId===myId&&p.team===myTeam));
       if(me){$('hp').textContent=me.hp;myStatus=me.status;myMedic=!!me.medic;
+        myTeam=me.team;$('myteam').textContent='チーム'+me.team;
         const canSelfHeal=!!me.medic&&!!me.selfHeal;
         $('myrole').textContent=me.roleName||'-';
         syncRoleFromServer(me.roleId);
@@ -277,7 +288,7 @@ function joinServer(){
     }
   };
 }
-$('bjoin').onclick=()=>{joinPressed=true;joinServer();};
+$('bjoin').onclick=()=>{joinPressed=true;wake();joinServer();};
 function setState(t,alive){$('state').textContent=t;
   $('state').className=alive===null?'':(alive?'alive':'dead');}
 
@@ -361,9 +372,82 @@ $('renamesubmit').onclick=submitRename;
 $('renamecancel').onclick=closeRename;
 $('renameinput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();submitRename();}});
 $('renamemodal').addEventListener('click',e=>{if(e.target===$('renamemodal'))closeRename();});
+
+// ---- v23 device memory + auto-reconnect ----
+// The picker shows the factory advertisement name only (on Android it
+// can look like a string of numbers); the name we set is internal and
+// never appears there. So remember the BluetoothDevice id of the
+// first device connected: later visits prefer that exact device, and
+// connecting a different one warns instead of silently taking over
+// someone else's device.
+let lastDev={rx:null,tx:null};
+let reconnecting={rx:false,tx:false};
+const KIND_LABEL={rx:'レシーバー',tx:'送信機'};
+function savedDevId(kind){return localStorage.getItem('odi-'+kind+'-device-id')||'';}
+function showSavedCode(kind){
+  const el=$(kind+'code');if(!el)return;
+  const id=savedDevId(kind),nm=localStorage.getItem('odi-'+kind+'name')||'';
+  el.textContent=id?('記憶済みの自分の'+KIND_LABEL[kind]+': '+(nm||'(名前未設定)')+
+    '（コード末尾 '+id.slice(-6)+'）'):'';
+  el.classList.remove('warn');
+}
+function rememberDevice(kind,dev,force){
+  const id=dev&&dev.id?String(dev.id):'';
+  if(!id)return;
+  const saved=savedDevId(kind);
+  if(!saved||saved===id||force){
+    localStorage.setItem('odi-'+kind+'-device-id',id);
+    $('bmem'+kind).style.display='none';
+    showSavedCode(kind);
+    if(force)log(KIND_LABEL[kind]+'を自分の機器として記憶しました');
+  }else{
+    const el=$(kind+'code');
+    el.textContent='注意: 記憶した自分の'+KIND_LABEL[kind]+'と違う機器です。'+
+      '他の人の機器だったら切断して選び直してください。自分の機器なら下のボタンで記憶し直せます。';
+    el.classList.add('warn');
+    $('bmem'+kind).style.display='block';
+    log('記憶した機器と違う'+KIND_LABEL[kind]+'に接続しています');
+  }
+}
+$('bmemrx').onclick=()=>{if(rx.dev)rememberDevice('rx',rx.dev,true);};
+$('bmemtx').onclick=()=>{if(tx.dev)rememberDevice('tx',tx.dev,true);};
+showSavedCode('rx');showSavedCode('tx');
+// Android drops BLE easily (screen off, app switch, reload). When the
+// link drops without the user pressing disconnect, retry the same
+// device object for a while instead of leaving it silently dead.
+async function autoReconnect(kind,dev){
+  if(reconnecting[kind]||!dev)return;
+  reconnecting[kind]=true;
+  for(let i=0;i<15;i++){
+    await new Promise(r=>setTimeout(r,2000));
+    if(localStorage.getItem('odi-'+kind+'-off')==='1')break;
+    if((kind==='rx'?rx:tx).c1)break;
+    try{
+      const res=kind==='rx'?await attach(dev,RXS,TXS,'それは送信機です')
+                           :await attach(dev,TXS,RXS,'それはレシーバーです');
+      log(KIND_LABEL[kind]+'に自動再接続しました');
+      await (kind==='rx'?attachRx:attachTx)(Promise.resolve(res));
+      break;
+    }catch(e){log(KIND_LABEL[kind]+'自動再接続を再試行中…');}
+  }
+  reconnecting[kind]=false;
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible')return;
+  wake(); // wake lock is released when hidden; take it again
+  for(const kind of ['rx','tx']){
+    if(!(kind==='rx'?rx:tx).c1&&lastDev[kind]&&
+       localStorage.getItem('odi-'+kind+'-off')!=='1')
+      autoReconnect(kind,lastDev[kind]);
+  }
+});
+$('breload').onclick=()=>location.reload();
+
 async function attachRx(promise){try{rx=await promise;$('brx').classList.remove('reconnect');$('brx').textContent='1. レシーバー接続';
  $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続: '+rx.dev.name);
+ lastDev.rx=rx.dev;rememberDevice('rx',rx.dev,false);wake();
  bleStatus();updateJoinBtn();
+ if(!rx.dev._odiBoundRx){rx.dev._odiBoundRx=true;
  rx.c3.addEventListener('characteristicvaluechanged',e=>{
   const v=onNotify('レシーバー',e,'rxname');
   if(v[0]===0){ // damage: [0, shooterHi, shooterLo, damage]
@@ -380,17 +464,23 @@ async function attachRx(promise){try{rx=await promise;$('brx').classList.remove(
   }});
  rx.dev.addEventListener('gattserverdisconnected',()=>{
   $('rxst').textContent='切断';$('rxname').textContent='レシーバー：-';$('rxname2').textContent='レシーバー：-';
-  rx={};log('RX切断');bleStatus();updateJoinBtn();});
+  const dev=rx.dev;rx={};log('RX切断');bleStatus();updateJoinBtn();
+  if(localStorage.getItem('odi-rx-off')!=='1')autoReconnect('rx',dev);});
+ }
  await readDevName(rx,'レシーバー','rxname');
  }catch(e){log('RXエラー '+e);const el=$('rxname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}}
 $('brx').onclick=()=>{localStorage.removeItem('odi-rx-off');attachRx(connect(RXS,TXS,[...P_RX,'RX-'],'それは送信機です。レシーバー（MRで終わる名前）を選んでください'));}
 async function attachTx(promise){try{tx=await promise;$('btx').classList.remove('reconnect');$('btx').textContent='2. 送信機接続';
  $('txst').textContent='接続済み '+tx.dev.name;log('TX接続: '+tx.dev.name);
+ lastDev.tx=tx.dev;rememberDevice('tx',tx.dev,false);wake();
  bleStatus();updateJoinBtn();
+ if(!tx.dev._odiBoundTx){tx.dev._odiBoundTx=true;
  tx.c3.addEventListener('characteristicvaluechanged',e=>onNotify('送信機',e,'txname'));
  tx.dev.addEventListener('gattserverdisconnected',()=>{
   $('txst').textContent='切断';$('txname').textContent='送信機：-';$('txname2').textContent='送信機：-';
-  tx={};log('TX切断');bleStatus();updateJoinBtn();});
+  const dev=tx.dev;tx={};log('TX切断');bleStatus();updateJoinBtn();
+  if(localStorage.getItem('odi-tx-off')!=='1')autoReconnect('tx',dev);});
+ }
  await readDevName(tx,'送信機','txname');
  }catch(e){log('TXエラー '+e);const el=$('txname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}}
 $('btx').onclick=()=>{localStorage.removeItem('odi-tx-off');attachTx(connect(TXS,RXS,[...P_TX,'TX-'],'それはレシーバーです。送信機（STANDARDで終わる名前）を選んでください'));}
@@ -403,8 +493,17 @@ async function restore(){
   try{
     if(navigator.bluetooth&&navigator.bluetooth.getDevices){
       const devs=await navigator.bluetooth.getDevices();
-      const rxDev=devs.find(d=>d.name&&[...P_RX,'RX-'].some(p=>d.name.startsWith(p)));
-      const txDev=devs.find(d=>d.name&&[...P_TX,'TX-'].some(p=>d.name.startsWith(p)));
+      const pick=(kind,prefixes)=>{
+        const id=savedDevId(kind);
+        if(id){
+          const mine=devs.find(d=>String(d.id)===id);
+          if(!mine)log('記憶した'+KIND_LABEL[kind]+'が見つかりません。再接続ボタンから選び直してください');
+          return mine||null;
+        }
+        return devs.find(d=>d.name&&prefixes.some(p=>d.name.startsWith(p)))||null;
+      };
+      const rxDev=pick('rx',[...P_RX,'RX-']);
+      const txDev=pick('tx',[...P_TX,'TX-']);
       if(rxDev&&localStorage.getItem('odi-rx-off')!=='1')await attachRx(attach(rxDev,RXS,TXS,'それは送信機です'));
       if(txDev&&localStorage.getItem('odi-tx-off')!=='1')await attachTx(attach(txDev,TXS,RXS,'それはレシーバーです'));
     }
@@ -496,6 +595,11 @@ function syncConnUI(){
   $('bnametx').disabled=!tx.c1;
   $('renameconn').textContent='レシーバー：'+(rx.c1?'接続済み':'未接続（デバイス接続画面で接続してください）')+
     ' ／ 送信機：'+(tx.c1?'接続済み':'未接続（デバイス接続画面で接続してください）');
+  $('connbar').textContent=
+    'サーバー：'+($('srvst').textContent||'未接続')+
+    ' ／ レシーバー：'+(rx.c1?'接続済み':'未接続')+
+    ' ／ 送信機：'+(tx.c1?'接続済み':'未接続')+
+    ' ／ 参加：'+(joined?'参加済み':'未参加');
   $('topst').textContent=
     'レシーバー：'+(rx.c1?'接続済み':'未接続')+' ／ 送信機：'+(tx.c1?'接続済み':'未接続')+
     ' ／ 参加：'+(joined?'参加済み':'未参加');
