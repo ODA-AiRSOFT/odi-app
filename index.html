@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v14</span>
+<body><header><span class="ttl">odi</span><span class="ver">v15</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -111,6 +111,7 @@ const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f
 const P_RX=[String.fromCharCode(66,50,105,77,82),String.fromCharCode(66,50,73,77,82)];
 const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fromCharCode(66,50,105,83,116,100),String.fromCharCode(66,50,73,83,84,68)];
 let rx={},tx={},ws=null,myId=null,myTeam=null,myKey=null,joined=false,pingTimer=null,joinPressed=false;
+let myFriendly=[]; // shooter ids treated as friendly (incl. self), set at game start
 let clientId=localStorage.getItem('odi-client-id');
 if(!clientId){clientId=(crypto.randomUUID?crypto.randomUUID():
   'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,10));
@@ -251,6 +252,10 @@ async function attachRx(promise){try{rx=await promise;$('brx').classList.remove(
   const v=onNotify('レシーバー',e,'rxname');
   if(v[0]===0){ // damage: [0, shooterHi, shooterLo, damage]
     const shooter=((v[1]<<2)|v[2])&0x1ff;
+    // backup filter: self (and friendly when FF off) never counts,
+    // even if the receiver bitmap did not suppress the notification
+    if(myId!=null&&shooter===myId+1){log('自分撃ちを無効化');return;}
+    if(myFriendly.includes(shooter)){log('味方撃ちを無効化 (射手ID '+shooter+')');return;}
     sendWs({type:'hit',damage:v[3],shooter});
   }});
  rx.dev.addEventListener('gattserverdisconnected',()=>{
@@ -292,12 +297,19 @@ async function startGame(m){
   await wake();
   if(!rx.c1||!tx.c1){log('実機未接続のまま開始指示');return;}
   const bitmap=new Array(16).fill(0);
-  for(const id of m.friendly) if(id<128) bitmap[id>>3]|=1<<(id&7);
+  myFriendly=(m.friendly||[]).slice();
+  if(!myFriendly.includes(m.playerId+1))myFriendly.push(m.playerId+1);
+  for(const id of myFriendly) if(id<128) bitmap[id>>3]|=1<<(id&7);
   await rx.c1.writeValueWithoutResponse(enc(m.playerId,m.team,1));
   await tx.c1.writeValueWithoutResponse(enc(m.playerId+1,0,1));
-  await rx.c2.writeValueWithoutResponse(new Uint8Array([12,m.team,...bitmap]));
   await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0])); // revive
   await rx.c2.writeValueWithoutResponse(new Uint8Array([5,1]));  // LED on
+  // friendly bitmap last, byte2=0: the only form proven on hardware
+  // (2026-12-15 manual test: [12,0,bitmap] -> shot produced no reaction).
+  // Sending team number in byte2 and revive after the bitmap were
+  // unproven deviations, removed in v15.
+  await rx.c2.writeValueWithoutResponse(new Uint8Array([12,0,...bitmap]));
+  log('味方撃ち: '+(m.friendlyFire?'有効（自分撃ちのみ無効）':'無効'));
   $('hp').textContent=4;setState('ゲーム中',true);
   log('開始コマンド送信');show('status');
 }
@@ -306,7 +318,7 @@ async function dieCmd(){
 }
 updateJoinBtn();
 
-// ---- v14 navigation: TOP>デバイス接続>名称確認・変更（任意）>ゲーム参加>ステータス ----
+// ---- v15 navigation: TOP>デバイス接続>名称確認・変更（任意）>ゲーム参加>ステータス ----
 const SCREENS=['top','connect','rename','join','status'];
 const LABELS={top:'TOP',connect:'デバイス接続',rename:'名称確認・変更',join:'ゲーム参加',status:'現在のステータス'};
 const CRUMB=['top','connect','rename','join','status'];

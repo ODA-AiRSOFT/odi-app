@@ -22,7 +22,7 @@ main{margin:16px}
 td button{font-size:14px;padding:8px 10px;margin:2px}
 td select{font-size:16px;padding:8px;border-radius:8px;border:0}
 button.kill{background:#a33}button.revive{background:#2a7}button.del{background:#555}</style></head>
-<body><header><span class="ttl">odi 本部</span><span class="ver">v14</span>
+<body><header><span class="ttl">odi 本部</span><span class="ver">v15</span>
 <button id="burger" onclick="var m=document.getElementById('menu');m.style.display=m.style.display==='block'?'none':'block'">☰</button></header>
 <nav id="menu">
 <a href="index.html#top">TOP</a>
@@ -52,6 +52,10 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 <div class="card">
 <button id="bstart">ゲーム開始</button>
 <button id="bend" class="end">ゲーム終了</button>
+<div style="margin:10px 0;font-size:18px">
+<label><input type="checkbox" id="ff" style="width:auto;transform:scale(1.6);margin-right:10px">味方撃ちを有効にする</label>
+<div style="font-size:14px;color:#bbb">無効（初期設定）：味方・自分を撃っても音が鳴らずダメージなし。有効：味方撃ちでダメージが入ります（自分撃ちは常に無効）。変更は次回のゲーム開始から反映されます。</div>
+</div>
 <div id="summary"></div>
 </div>
 <div class="card"><table>
@@ -97,6 +101,7 @@ function connect(){
       +(m.winner?`（チーム${m.winner}の勝ち）`:'');
     const alive=t=>m.players.filter(p=>p.team===t&&p.alive).length;
     const total=t=>m.players.filter(p=>p.team===t).length;
+    $('ff').checked=!!m.friendlyFire;
     $('summary').textContent=
       `生存 A ${alive('A')}/${total('A')} ・ B ${alive('B')}/${total('B')}`;
     $('rows').innerHTML=m.players
@@ -120,6 +125,7 @@ function connect(){
 }
 $('bconn').onclick=connect;
 $('bstart').onclick=()=>sendWs({type:'start'});
+$('ff').onchange=()=>sendWs({type:'settings',friendlyFire:$('ff').checked});
 $('bend').onclick=()=>sendWs({type:'end'});
 $('rows').addEventListener('click',e=>{
   const b=e.target.closest('button[data-act]');if(!b)return;
