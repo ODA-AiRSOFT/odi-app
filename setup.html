@@ -1,0 +1,123 @@
+<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>odi 設定</title>
+<style>body{font-family:sans-serif;margin:16px;background:#111;color:#eee}
+button{font-size:18px;padding:14px 20px;margin:6px 0;width:100%;border-radius:10px;border:0;background:#2a7;color:#fff}
+button:disabled{background:#555}.card{background:#222;border-radius:12px;padding:14px;margin:10px 0}
+#log{font-size:13px;white-space:pre-wrap;color:#9c9}
+input{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0;border-radius:8px;border:0}
+.hint{font-size:14px;color:#bbb}
+.devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}</style></head>
+<body><h2>odi 設定 <span style="font-size:14px;color:#888">v7</span></h2>
+
+<div class="card">
+<div class="hint">ゲーム日前に自分の名前等へ変更しておくと当日取り違えません。形式自由、12バイトまで（日本語4文字まで）。</div>
+</div>
+
+<div class="card">
+<div>レシーバー: <span id="rxst">未接続</span></div>
+<div class="devname" id="rxname">レシーバー：-</div>
+<button id="brx">1. レシーバー接続</button>
+<div class="hint">一覧では「MR」で終わる名前を選んでください</div>
+<input id="rxnew" placeholder="新しい名前（例: さとう）">
+<button id="bnamerx" disabled>2. レシーバーの名前を変更</button>
+</div>
+
+<div class="card">
+<div>送信機: <span id="txst">未接続</span></div>
+<div class="devname" id="txname">送信機：-</div>
+<button id="btx">1. 送信機接続</button>
+<div class="hint">一覧では「STANDARD」で終わる名前を選んでください</div>
+<input id="txnew" placeholder="新しい名前（例: さとう）">
+<button id="bnametx" disabled>2. 送信機の名前を変更</button>
+</div>
+
+<div class="card">
+<div class="hint">変更すると読み戻して、大きな表示に現在の名前が出ます。新しい名前になっていれば完了です。当日は参加ページで接続すると、この名前が表示されます。</div>
+</div>
+<div class="card" id="log"></div>
+<script>
+const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f7829babb7c';
+// factory name prefixes, built from char codes so the product name
+// does not appear in the published source
+const P_RX=String.fromCharCode(66,50,73,77,82);
+const P_TX=String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68);
+let rx={},tx={};
+const $=id=>document.getElementById(id);
+const log=m=>{$('log').textContent+=m+'\n'};
+
+async function connect(svc,otherSvc,prefixes,wrongMsg){
+ const dev=await navigator.bluetooth.requestDevice({
+   filters:prefixes.map(namePrefix=>({namePrefix})),
+   optionalServices:[svc,otherSvc]});
+ const g=await dev.gatt.connect();
+ let s;
+ try{s=await g.getPrimaryService(svc);}
+ catch(e){
+   // wrong device type picked (picker filter ignored on some browsers)
+   let isOther=false;
+   try{await g.getPrimaryService(otherSvc);isOther=true;}catch(e2){}
+   try{g.disconnect();}catch(e3){}
+   throw new Error(isOther?wrongMsg:'対応していない機器です。選び直してください');
+ }
+ const base=svc.slice(0,4);
+ const c1=await s.getCharacteristic(base+'0001'+svc.slice(8));
+ const c2=await s.getCharacteristic(base+'0002'+svc.slice(8));
+ const c3=await s.getCharacteristic(base+'0003'+svc.slice(8));
+ await c3.startNotifications();return{dev,c1,c2,c3};
+}
+function onNotify(label,e,nameElId){
+  const v=new Uint8Array(e.target.value.buffer);
+  log(label+'通知 '+[...v].map(x=>x.toString(16).padStart(2,'0')).join('-'));
+  if(v[0]===129||v[0]===130){ // NAME_READ/CHANGE response: [129|130, name bytes..., 0 padding]
+    let end=v.indexOf(0,1); const ff=v.indexOf(255,1); if(ff>0&&(end<0||ff<end))end=ff;
+    const name=new TextDecoder().decode(v.slice(1,end<0?v.length:end));
+    log(label+'現在の名前: '+(name||'(空)'));
+    if(nameElId){const el=$(nameElId);el.classList.remove('warn');el.textContent=label+'：'+(name||'(名前未設定)');}
+  }
+  return v;
+}
+async function readDevName(dev,label,nameElId){
+  $(nameElId).textContent=label+'：読み取り中…';
+  try{await dev.c2.writeValueWithoutResponse(new Uint8Array([1]));} // NAME_READ
+  catch(e){log(label+'名前読み取りエラー '+e);
+    $(nameElId).textContent=label+'：読み取れませんでした';}
+}
+$('brx').onclick=async()=>{try{rx=await connect(RXS,TXS,[P_RX,'RX-'],'それは送信機です。レシーバー（MRで終わる名前）を選んでください');
+ $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続: '+rx.dev.name);
+ $('bnamerx').disabled=false;
+ rx.c3.addEventListener('characteristicvaluechanged',e=>onNotify('レシーバー',e,'rxname'));
+ rx.dev.addEventListener('gattserverdisconnected',()=>{
+  $('rxst').textContent='切断';$('rxname').textContent='レシーバー：-';
+  $('bnamerx').disabled=true;rx={};log('RX切断');});
+ await readDevName(rx,'レシーバー','rxname');
+ }catch(e){log('RXエラー '+e);const el=$('rxname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}};
+$('btx').onclick=async()=>{try{tx=await connect(TXS,RXS,[P_TX,'TX-'],'それはレシーバーです。送信機（STANDARDで終わる名前）を選んでください');
+ $('txst').textContent='接続済み '+tx.dev.name;log('TX接続: '+tx.dev.name);
+ $('bnametx').disabled=false;
+ tx.c3.addEventListener('characteristicvaluechanged',e=>onNotify('送信機',e,'txname'));
+ tx.dev.addEventListener('gattserverdisconnected',()=>{
+  $('txst').textContent='切断';$('txname').textContent='送信機：-';
+  $('bnametx').disabled=true;tx={};log('TX切断');});
+ await readDevName(tx,'送信機','txname');
+ }catch(e){log('TXエラー '+e);const el=$('txname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}};
+
+// NAME_CHANGE: [2, UTF-8 name (max 12 bytes), 0 padding] = 20 bytes
+// then NAME_READ [1] to read back and show the stored name
+async function setDevName(dev,label,inputId){
+  const name=$(inputId).value.trim();
+  if(!name){log('新しい名前を入力してください');return;}
+  if(!dev.c2){log(label+'未接続');return;}
+  let trimmed=name;
+  while(new TextEncoder().encode(trimmed).length>12)trimmed=trimmed.slice(0,-1);
+  const bytes=new TextEncoder().encode(trimmed);
+  const pkt=new Uint8Array(20);pkt[0]=2;pkt.set(bytes,1);
+  await dev.c2.writeValueWithoutResponse(pkt);
+  log(label+'名前変更送信: '+trimmed+' → 読み戻し中…');
+  await new Promise(r=>setTimeout(r,300));
+  await dev.c2.writeValueWithoutResponse(new Uint8Array([1])); // NAME_READ
+  log('大きな表示が新しい名前になれば書き込み成功です');
+}
+$('bnamerx').onclick=()=>setDevName(rx,'レシーバー','rxnew');
+$('bnametx').onclick=()=>setDevName(tx,'送信機','txnew');
+</script></body></html>
