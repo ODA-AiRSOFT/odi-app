@@ -22,7 +22,7 @@ button.del{background:#555;font-size:14px;padding:8px 10px}
 .rule input[type=number]{width:90px;font-size:18px}
 .hint{font-size:14px;color:#bbb}
 #srvbig{font-size:22px;font-weight:bold}</style></head>
-<body><header><span class="ttl">odi 役割マスタ</span><span class="ver">v19</span>
+<body><header><span class="ttl">odi 役割マスタ</span><span class="ver">v20</span>
 <button id="burger" onclick="var m=document.getElementById('menu');m.style.display=m.style.display==='block'?'none':'block'">☰</button></header>
 <nav id="menu">
 <a href="index.html#top">TOP</a>
@@ -51,7 +51,7 @@ button.del{background:#555;font-size:14px;padding:8px 10px}
 </div>
 <div class="card">
 <h3>役割マスタ</h3>
-<div class="hint">攻撃力は数値で設定します。相手に与えるダメージの値で、1・2・4 のいずれかが有効です（それ以外の数値は近い値に補正されます。例：攻撃力1＝ダメージ1、攻撃力2＝ダメージ2、攻撃力4＝ダメージ4）。変更は次回のゲーム開始から反映されます。参加者はゲーム参加画面で役割を選び、本部画面の一覧でも変更できます。</div>
+<div class="hint">攻撃力は数値で設定します。相手に与えるダメージの値で、1・2・4 のいずれかが有効です（それ以外の数値は近い値に補正されます。例：攻撃力1＝ダメージ1、攻撃力2＝ダメージ2、攻撃力4＝ダメージ4）。変更は次回のゲーム開始から反映されます。参加者はゲーム参加画面で役割を選び、本部画面の一覧でも変更できます。「自己回復可」はメディックの役割で有効にすると、ケガ中に自分自身を復帰させられます（初期設定は不可）。</div>
 <div id="rolelist"></div>
 <button id="baddrole">役割を追加</button>
 </div>
@@ -68,6 +68,7 @@ function renderRoles(){
     <input type="text" data-role="${i}" data-field="name" value="${esc(r.name)}" placeholder="役割名を入力">
     <label>攻撃力 <input type="number" data-role="${i}" data-field="attack" value="${r.attack}" min="1" max="4" step="1"></label>
     <label><input type="checkbox" data-role="${i}" data-field="medic"${r.medic?' checked':''} style="width:auto;transform:scale(1.4)"> メディック</label>
+    <label><input type="checkbox" data-role="${i}" data-field="selfHeal"${r.selfHeal?' checked':''} style="width:auto;transform:scale(1.4)"> 自己回復可</label>
     <button class="del" data-delrole="${i}">削除</button></div>`).join('');
   document.querySelectorAll('#rolelist [data-field]').forEach(el=>{
     el.addEventListener('change',()=>{
@@ -79,6 +80,7 @@ function renderRoles(){
         el.value=r.attack;
       }
       if(el.dataset.field==='medic')r.medic=el.checked;
+      if(el.dataset.field==='selfHeal')r.selfHeal=el.checked;
       sendRoles();
     });});
   document.querySelectorAll('#rolelist [data-delrole]').forEach(b=>b.onclick=()=>{
@@ -123,7 +125,7 @@ function connect(){
 }
 $('bconn').onclick=connect;
 $('baddrole').onclick=()=>{
-  roles.push({id:'role'+Date.now().toString(36),name:'',attack:2,medic:false});
+  roles.push({id:'role'+Date.now().toString(36),name:'',attack:2,medic:false,selfHeal:false});
   sendRoles();renderRoles();
   const inputs=document.querySelectorAll('#rolelist [data-field="name"]');
   if(inputs.length)inputs[inputs.length-1].focus();

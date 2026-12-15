@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v19</span>
+<body><header><span class="ttl">odi</span><span class="ver">v20</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -101,8 +101,8 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <div style="font-size:22px">役割 <span id="myrole">-</span> ／ <span id="remain">残り時間 -</span></div>
 <div class="hint">HPはメディックに回復してもらえる残り回数です。撃たれるとケガになり、HPが0の状態で撃たれると退場です。</div>
 <div id="state">実機を接続してください</div></div>
-<div class="card" id="mediccard" style="display:none"><h3>ケガ中の味方</h3>
-<div class="hint">復帰させる味方のボタンを押してください。自分自身は復帰させられません。</div>
+<div class="card" id="mediccard" style="display:none"><h3>ケガ中（復帰操作）</h3>
+<div class="hint">復帰させる人のボタンを押してください。</div>
 <div id="injuredlist"></div></div>
 <button data-go="connect">デバイス接続を確認する</button>
 </section>
@@ -128,7 +128,7 @@ const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fro
 let rx={},tx={},ws=null,myId=null,myTeam=null,myKey=null,joined=false,pingTimer=null,joinPressed=false;
 let myFriendly=[]; // shooter ids treated as friendly (incl. self), set at game start
 let endsAt=null,clockOffset=0,curPhase='lobby';
-let roles=[{id:'infantry',name:'歩兵',medic:false},{id:'medic',name:'メディック',medic:true}];
+let roles=[{id:'infantry',name:'歩兵',medic:false,selfHeal:false},{id:'medic',name:'メディック',medic:true,selfHeal:false}];
 // v19: the saved role id is the source of truth for the join screen.
 // The role master arrives asynchronously, so until it does the select
 // only holds placeholder options; never let that placeholder value
@@ -251,20 +251,23 @@ function joinServer(){
       if(Array.isArray(m.roles)&&m.roles.length){roles=m.roles;renderRoles();}
       const me=m.players.find(p=>myKey?p.key===myKey:(p.playerId===myId&&p.team===myTeam));
       if(me){$('hp').textContent=me.hp;myStatus=me.status;myMedic=!!me.medic;
+        const canSelfHeal=!!me.medic&&!!me.selfHeal;
         $('myrole').textContent=me.roleName||'-';
         syncRoleFromServer(me.roleId);
         if(m.phase==='playing')setState(
           me.status==='alive'?'ゲーム中':
-          me.status==='injured'?'ケガ中（メディックの復帰を待ってください）':'退場',
+          me.status==='injured'?(canSelfHeal?'ケガ中（下のボタンで自分を復帰させられます）':'ケガ中（メディックの復帰を待ってください）'):'退場',
           me.status==='alive');
         if(m.phase==='ended')setState(m.winner?`終了（チーム${m.winner}の勝ち）`:m.draw?'終了（引き分け）':'終了',null);
-        // medic panel: injured teammates (never self)
-        const showMedic=m.phase==='playing'&&me.medic;
+        // medic panel: injured teammates; self only when the role
+        // allows self-recovery (then it also shows while injured)
+        const showMedic=m.phase==='playing'&&me.medic&&
+          (me.status==='alive'||(canSelfHeal&&me.status==='injured'));
         $('mediccard').style.display=showMedic?'block':'none';
         if(showMedic){
-          const injured=m.players.filter(p=>p.team===me.team&&p.status==='injured'&&p.key!==me.key);
+          const injured=m.players.filter(p=>p.team===me.team&&p.status==='injured'&&(p.key!==me.key||canSelfHeal));
           $('injuredlist').innerHTML=injured.length
-            ?injured.map(p=>`<button data-revive="${p.key}">${String(p.name).replace(/[<>&"]/g,'')}（${p.roleName}）を復帰させる</button>`).join('')
+            ?injured.map(p=>`<button data-revive="${p.key}">${p.key===me.key?'自分':String(p.name).replace(/[<>&"]/g,'')}（${p.roleName}）を復帰させる</button>`).join('')
             :'<div class="hint">ケガ中の味方はいません</div>';
           document.querySelectorAll('[data-revive]').forEach(b=>b.onclick=()=>{
             sendWs({type:'medicRevive',target:b.dataset.revive});
