@@ -15,8 +15,14 @@ header .ttl{font-size:20px;font-weight:bold}header .ver{font-size:13px;color:#88
 #menu a{display:block;color:#eee;text-decoration:none;font-size:18px;padding:12px 4px;border-top:1px solid #333}
 #crumb{padding:10px 16px 0;font-size:15px;color:#bbb}
 #crumb a{color:#6cf;text-decoration:none}#crumb .sep{margin:0 6px;color:#666}
-main{margin:16px}</style></head>
-<body><header><span class="ttl">odi 本部</span><span class="ver">v13</span>
+main{margin:16px}
+#gate input{width:100%;box-sizing:border-box;font-size:24px;text-align:center;margin:8px 0}
+#gate button{width:100%}
+#gateerr{color:#f66;min-height:1.2em}
+td button{font-size:14px;padding:8px 10px;margin:2px}
+td select{font-size:16px;padding:8px;border-radius:8px;border:0}
+button.kill{background:#a33}button.revive{background:#2a7}button.del{background:#555}</style></head>
+<body><header><span class="ttl">odi 本部</span><span class="ver">v14</span>
 <button id="burger" onclick="var m=document.getElementById('menu');m.style.display=m.style.display==='block'?'none':'block'">☰</button></header>
 <nav id="menu">
 <a href="index.html#top">TOP</a>
@@ -28,7 +34,13 @@ main{margin:16px}</style></head>
 </nav>
 <div id="crumb"><a href="index.html#top">TOP</a><span class="sep">＞</span><b>本部画面</b></div>
 <main>
-
+<div class="card" id="gate">
+<h3>本部パスワード</h3>
+<input id="pass" type="password" inputmode="numeric" placeholder="パスワード" autocomplete="off">
+<div id="gateerr"></div>
+<button id="bpass">入る</button>
+</div>
+<div id="hqmain" style="display:none">
 <div class="card">
 <div id="srvbig">● 接続中…</div>
 <div>状態: <span id="phase">-</span></div>
@@ -43,13 +55,14 @@ main{margin:16px}</style></head>
 <div id="summary"></div>
 </div>
 <div class="card"><table>
-<thead><tr><th>チーム</th><th>名前</th><th>HP</th><th>生死</th><th>接続</th><th>実機</th></tr></thead>
+<thead><tr><th>チーム</th><th>名前</th><th>HP</th><th>生死</th><th>接続</th><th>実機</th><th>操作</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
 <a href="index.html#top"><button>TOPへ戻る</button></a>
+</div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let ws=null,pingTimer=null,reconnectTimer=null;
+let ws=null,pingTimer=null,reconnectTimer=null,hqPass='',authed=false;
 $('server').value=new URLSearchParams(location.search).get('server')
   ||localStorage.getItem('odi-server')
   ||(location.hostname==='localhost'?'ws://localhost:8787/ws':'wss://odi-server.oda-airsoft.workers.dev/ws');
@@ -65,7 +78,7 @@ function connect(){
   setStatus('● 接続中…','#fc6');
   ws=new WebSocket($('server').value);
   ws.onopen=()=>{setStatus('● サーバー接続済み','#6f6');
-    sendWs({type:'join',role:'hq'});
+    sendWs({type:'join',role:'hq',pass:hqPass});
     pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);};
   ws.onclose=()=>{setStatus('● 切断（自動で再接続します）','#f66');
     clearInterval(pingTimer);
@@ -73,7 +86,13 @@ function connect(){
   ws.onerror=()=>{try{ws.close();}catch(e){}};
   ws.onmessage=ev=>{
     const m=JSON.parse(ev.data);
-    if(m.type!=='state')return;
+    if(m.type==='auth'){
+      if(m.ok){authed=true;$('gate').style.display='none';$('hqmain').style.display='block';}
+      else{authed=false;$('gateerr').textContent='パスワードが違います';
+        $('gate').style.display='block';$('hqmain').style.display='none';}
+      return;
+    }
+    if(m.type!=='state'||!authed)return;
     $('phase').textContent={lobby:'待機中',playing:'ゲーム中',ended:'終了'}[m.phase]
       +(m.winner?`（チーム${m.winner}の勝ち）`:'');
     const alive=t=>m.players.filter(p=>p.team===t&&p.alive).length;
@@ -83,14 +102,44 @@ function connect(){
     $('rows').innerHTML=m.players
       .sort((a,b)=>a.team.localeCompare(b.team)||a.playerId-b.playerId)
       .map(p=>`<tr class="${p.online?'':'off'}">
-        <td>${p.team}</td><td>${p.name.replace(/[<>&"]/g,'')}</td>
-        <td>${p.hp}</td><td class="${p.alive?'':'dead'}">${p.alive?'生存':'死亡'}</td>
+        <td><select data-act="team" data-id="${p.key}">
+          <option value="A"${p.team==='A'?' selected':''}>A</option>
+          <option value="B"${p.team==='B'?' selected':''}>B</option></select></td>
+        <td>${p.name.replace(/[<>&"]/g,'')}</td>
+        <td>${p.hp}
+          <button data-act="hpminus" data-id="${p.key}" data-hp="${p.hp}">−</button>
+          <button data-act="hpplus" data-id="${p.key}" data-hp="${p.hp}">＋</button></td>
+        <td class="${p.alive?'':'dead'}">${p.alive?'生存':'死亡'}</td>
         <td>${p.online?'接続中':'切断中'}</td>
-        <td>受信機${p.bleRx?'○':'×'} 送信機${p.bleTx?'○':'×'}</td></tr>`).join('');
+        <td>受信機${p.bleRx?'○':'×'} 送信機${p.bleTx?'○':'×'}</td>
+        <td>${p.alive
+          ?`<button class="kill" data-act="kill" data-id="${p.key}">死亡させる</button>`
+          :`<button class="revive" data-act="revive" data-id="${p.key}">復活させる</button>`}
+          <button class="del" data-act="remove" data-id="${p.key}">削除</button></td></tr>`).join('');
   };
 }
 $('bconn').onclick=connect;
 $('bstart').onclick=()=>sendWs({type:'start'});
 $('bend').onclick=()=>sendWs({type:'end'});
-connect(); // auto-connect on page load
+$('rows').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-act]');if(!b)return;
+  const id=b.dataset.id,act=b.dataset.act;
+  if(act==='hpminus')sendWs({type:'admin',action:'hp',id,hp:Number(b.dataset.hp)-1});
+  if(act==='hpplus')sendWs({type:'admin',action:'hp',id,hp:Number(b.dataset.hp)+1});
+  if(act==='kill')sendWs({type:'admin',action:'alive',id,alive:false});
+  if(act==='revive')sendWs({type:'admin',action:'alive',id,alive:true});
+  if(act==='remove'&&confirm('この参加者を削除しますか？'))
+    sendWs({type:'admin',action:'remove',id});
+});
+$('rows').addEventListener('change',e=>{
+  const sel=e.target.closest('select[data-act="team"]');if(!sel)return;
+  sendWs({type:'admin',action:'team',id:sel.dataset.id,team:sel.value});
+});
+function submitPass(){
+  hqPass=$('pass').value;$('gateerr').textContent='';
+  connect();
+}
+$('bpass').onclick=submitPass;
+$('pass').addEventListener('keydown',e=>{if(e.key==='Enter')submitPass();});
+$('pass').focus();
 </script></body></html>

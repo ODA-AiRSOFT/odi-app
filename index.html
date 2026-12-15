@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v13</span>
+<body><header><span class="ttl">odi</span><span class="ver">v14</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -110,7 +110,11 @@ const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f
 // does not appear in the published source
 const P_RX=[String.fromCharCode(66,50,105,77,82),String.fromCharCode(66,50,73,77,82)];
 const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fromCharCode(66,50,105,83,116,100),String.fromCharCode(66,50,73,83,84,68)];
-let rx={},tx={},ws=null,myId=null,myTeam=null,joined=false,pingTimer=null,joinPressed=false;
+let rx={},tx={},ws=null,myId=null,myTeam=null,myKey=null,joined=false,pingTimer=null,joinPressed=false;
+let clientId=localStorage.getItem('odi-client-id');
+if(!clientId){clientId=(crypto.randomUUID?crypto.randomUUID():
+  'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,10));
+  localStorage.setItem('odi-client-id',clientId);}
 const $=id=>document.getElementById(id);
 const log=m=>{$('log').textContent+=m+'\n'};
 $('server').value=new URLSearchParams(location.search).get('server')
@@ -127,9 +131,9 @@ async function wake(){try{await navigator.wakeLock.request('screen')}catch(e){}}
 function sendWs(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
 function bleStatus(){sendWs({type:'ble',rx:!!rx.c1,tx:!!tx.c1})}
 function updateJoinBtn(){
-  const ready=!!rx.c1&&!!tx.c1&&$('name').value.trim()!==''&&!joined;
+  const ready=!!rx.c1&&!!tx.c1&&$('name').value.trim()!=='';
   $('bjoin').disabled=!ready;
-  $('bjoin').textContent=joined?'参加済みです':
+  $('bjoin').textContent=joined?'名前・チームを変更して再参加':
     (!rx.c1||!tx.c1)?'参加する（実機2台の接続後に押せます）':
     ($('name').value.trim()==='')?'参加する（名前を入力してください）':'参加する';
   $('joinconn').textContent='レシーバー：'+(rx.c1?'接続済み':'未接続')+' ／ 送信機：'+(tx.c1?'接続済み':'未接続');
@@ -138,6 +142,7 @@ function updateJoinBtn(){
     ($('name').value.trim()==='')?'名前を入力してください':'参加できます';
 }
 $('name').addEventListener('input',updateJoinBtn);
+$('team').addEventListener('change',updateJoinBtn);
 
 function joinServer(){
   localStorage.setItem('odi-server',$('server').value);
@@ -149,7 +154,7 @@ function joinServer(){
   clearInterval(pingTimer);
   ws=new WebSocket($('server').value);
   ws.onopen=()=>{$('srvst').textContent='接続済み';
-    sendWs({type:'join',role:'player',name:$('name').value.trim(),team:$('team').value});
+    sendWs({type:'join',role:'player',clientId,name:$('name').value.trim(),team:$('team').value});
     bleStatus();
     pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);};
   ws.onclose=()=>{$('srvst').textContent='切断（自動で再接続します）';log('サーバー切断');
@@ -158,15 +163,20 @@ function joinServer(){
   ws.onerror=()=>log('サーバーエラー');
   ws.onmessage=async ev=>{
     const m=JSON.parse(ev.data);
-    if(m.type==='joined'){myId=m.playerId;myTeam=m.team;
+    if(m.type==='joined'){myId=m.playerId;myTeam=m.team;myKey=m.key||myKey;
       $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();
       setState('待機中（本部の開始待ち）',null);if(joinPressed){joinPressed=false;show('status');}}
     if(m.type==='start')await startGame(m);
     if(m.type==='die'){await dieCmd();setState('死亡',false);}
+    if(m.type==='revive'){if(rx.c2)try{await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0]));}catch(e){}
+      if(m.hp!=null)$('hp').textContent=m.hp;setState('生存',true);}
+    if(m.type==='removed'){joined=false;myId=null;myTeam=null;myKey=null;
+      localStorage.removeItem('odi-joined');
+      $('mest').textContent='-';setState('本部により削除されました',null);updateJoinBtn();}
     if(m.type==='end'){await dieCmd();
       setState(m.winner?`終了（チーム${m.winner}の勝ち）`:'終了',null);}
     if(m.type==='state'){
-      const me=m.players.find(p=>p.playerId===myId&&p.team===myTeam);
+      const me=m.players.find(p=>myKey?p.key===myKey:(p.playerId===myId&&p.team===myTeam));
       if(me){$('hp').textContent=me.hp;
         if(m.phase==='playing')setState(me.alive?'ゲーム中':'死亡',me.alive);}
     }
@@ -296,7 +306,7 @@ async function dieCmd(){
 }
 updateJoinBtn();
 
-// ---- v13 navigation: TOP>デバイス接続>名称確認・変更（任意）>ゲーム参加>ステータス ----
+// ---- v14 navigation: TOP>デバイス接続>名称確認・変更（任意）>ゲーム参加>ステータス ----
 const SCREENS=['top','connect','rename','join','status'];
 const LABELS={top:'TOP',connect:'デバイス接続',rename:'名称確認・変更',join:'ゲーム参加',status:'現在のステータス'};
 const CRUMB=['top','connect','rename','join','status'];
