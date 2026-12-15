@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v18</span>
+<body><header><span class="ttl">odi</span><span class="ver">v19</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -129,14 +129,33 @@ let rx={},tx={},ws=null,myId=null,myTeam=null,myKey=null,joined=false,pingTimer=
 let myFriendly=[]; // shooter ids treated as friendly (incl. self), set at game start
 let endsAt=null,clockOffset=0,curPhase='lobby';
 let roles=[{id:'infantry',name:'歩兵',medic:false},{id:'medic',name:'メディック',medic:true}];
-let myStatus='alive',myMedic=false;
+// v19: the saved role id is the source of truth for the join screen.
+// The role master arrives asynchronously, so until it does the select
+// only holds placeholder options; never let that placeholder value
+// overwrite the saved selection (that reset medics to the first role
+// on reload).
+let desiredRoleId=localStorage.getItem('odi-role')||'';
+let roleDirty=false; // user changed the select but has not rejoined yet
 function renderRoles(){
-  const sel=$('role');const cur=sel.value||localStorage.getItem('odi-role')||'';
+  const sel=$('role');
   const named=roles.filter(r=>r.name);
   sel.innerHTML=named.length
     ?named.map(r=>`<option value="${r.id}">${r.name}${r.medic?'（メディック）':''}</option>`).join('')
     :'<option value="">役割が未設定です</option>';
-  if(named.some(r=>r.id===cur))sel.value=cur;
+  if(named.some(r=>r.id===desiredRoleId))sel.value=desiredRoleId;
+  // desired role not in the (possibly placeholder) list yet: keep it
+  // untouched; the select display catches up when the master arrives
+}
+function effectiveRoleId(){
+  // send the saved/desired id even before the master loads; the server
+  // validates it and keeps the existing record's role if it is unknown
+  return desiredRoleId||$('role').value||'';
+}
+function syncRoleFromServer(roleId){
+  if(!roleId||roleDirty)return;
+  desiredRoleId=roleId;
+  localStorage.setItem('odi-role',roleId);
+  renderRoles();
 }
 function fmtRemain(){
   if(curPhase!=='playing')return '残り時間 -';
@@ -180,20 +199,22 @@ function updateJoinBtn(){
 }
 $('name').addEventListener('input',updateJoinBtn);
 $('team').addEventListener('change',updateJoinBtn);
-$('role').addEventListener('change',()=>{localStorage.setItem('odi-role',$('role').value);updateJoinBtn();});
+$('role').addEventListener('change',()=>{desiredRoleId=$('role').value;roleDirty=true;
+  localStorage.setItem('odi-role',desiredRoleId);updateJoinBtn();});
 
 function joinServer(){
   localStorage.setItem('odi-server',$('server').value);
   localStorage.setItem('odi-name',$('name').value.trim());
   localStorage.setItem('odi-team',$('team').value);
-  localStorage.setItem('odi-role',$('role').value);
+  if(effectiveRoleId())localStorage.setItem('odi-role',effectiveRoleId());
+  roleDirty=false;
   localStorage.setItem('odi-joined','1');
   joined=true;updateJoinBtn();
   if(ws){ws.onclose=null;try{ws.close();}catch(e){}}
   clearInterval(pingTimer);
   ws=new WebSocket($('server').value);
   ws.onopen=()=>{$('srvst').textContent='接続済み';
-    sendWs({type:'join',role:'player',clientId,name:$('name').value.trim(),team:$('team').value,roleId:$('role').value});
+    sendWs({type:'join',role:'player',clientId,name:$('name').value.trim(),team:$('team').value,roleId:effectiveRoleId()});
     bleStatus();
     pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);};
   ws.onclose=()=>{$('srvst').textContent='切断（自動で再接続します）';log('サーバー切断');
@@ -203,6 +224,7 @@ function joinServer(){
   ws.onmessage=async ev=>{
     const m=JSON.parse(ev.data);
     if(m.type==='joined'){myId=m.playerId;myTeam=m.team;myKey=m.key||myKey;
+      syncRoleFromServer(m.roleId);
       $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();
       setState('待機中（本部の開始待ち）',null);if(joinPressed){joinPressed=false;show('status');}}
     if(m.type==='roles'&&Array.isArray(m.roles)&&m.roles.length){roles=m.roles;renderRoles();}
@@ -230,6 +252,7 @@ function joinServer(){
       const me=m.players.find(p=>myKey?p.key===myKey:(p.playerId===myId&&p.team===myTeam));
       if(me){$('hp').textContent=me.hp;myStatus=me.status;myMedic=!!me.medic;
         $('myrole').textContent=me.roleName||'-';
+        syncRoleFromServer(me.roleId);
         if(m.phase==='playing')setState(
           me.status==='alive'?'ゲーム中':
           me.status==='injured'?'ケガ中（メディックの復帰を待ってください）':'退場',
