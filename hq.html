@@ -21,8 +21,11 @@ main{margin:16px}
 #gateerr{color:#f66;min-height:1.2em}
 td button{font-size:14px;padding:8px 10px;margin:2px}
 td select{font-size:16px;padding:8px;border-radius:8px;border:0}
-button.kill{background:#a33}button.revive{background:#2a7}button.del{background:#555}</style></head>
-<body><header><span class="ttl">odi 本部</span><span class="ver">v15</span>
+button.kill{background:#a33}button.revive{background:#2a7}button.del{background:#555}
+.rule{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:18px}
+.rule label{flex:1}.rule input,.rule select{width:130px;font-size:18px;padding:10px;border-radius:8px;border:0;box-sizing:border-box}
+#remain{font-size:28px;font-weight:bold}</style></head>
+<body><header><span class="ttl">odi 本部</span><span class="ver">v16</span>
 <button id="burger" onclick="var m=document.getElementById('menu');m.style.display=m.style.display==='block'?'none':'block'">☰</button></header>
 <nav id="menu">
 <a href="index.html#top">TOP</a>
@@ -57,9 +60,28 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 <div style="font-size:14px;color:#bbb">無効（初期設定）：味方・自分を撃っても音が鳴らずダメージなし。有効：味方撃ちでダメージが入ります（自分撃ちは常に無効）。変更は次回のゲーム開始から反映されます。</div>
 </div>
 <div id="summary"></div>
+<div id="remain"></div>
+</div>
+<div class="card">
+<h3>ルール設定</h3>
+<div class="rule"><label>攻撃力</label>
+<select id="rpower">
+<option value="0">弱（ダメージ1）</option>
+<option value="1">中（ダメージ2）</option>
+<option value="2">強（ダメージ4）</option>
+</select></div>
+<div class="rule"><label>HP（初期値 1〜20）</label>
+<input id="rhp" type="number" min="1" max="20" step="1"></div>
+<div class="rule"><label>制限時間（分、0=無制限）</label>
+<input id="rtime" type="number" min="0" max="180" step="1"></div>
+<div class="rule"><label>残機（0=復活なし）</label>
+<input id="rlives" type="number" min="0" max="99" step="1"></div>
+<div class="rule"><label>復活までの秒数</label>
+<input id="rrespawn" type="number" min="0" max="600" step="1"></div>
+<div style="font-size:14px;color:#bbb">変更は次回のゲーム開始から反映されます。制限時間切れは生存者数の多いチームの勝ち、同数なら引き分けです。</div>
 </div>
 <div class="card"><table>
-<thead><tr><th>チーム</th><th>名前</th><th>HP</th><th>生死</th><th>接続</th><th>実機</th><th>操作</th></tr></thead>
+<thead><tr><th>チーム</th><th>名前</th><th>HP</th><th>残機</th><th>生死</th><th>接続</th><th>実機</th><th>操作</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
 <a href="index.html#top"><button>TOPへ戻る</button></a>
 </div>
@@ -67,6 +89,15 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 <script>
 const $=id=>document.getElementById(id);
 let ws=null,pingTimer=null,reconnectTimer=null,hqPass='',authed=false;
+let endsAt=null,clockOffset=0,curPhase='lobby';
+function fmtRemain(){
+  if(curPhase!=='playing'||!endsAt)return '';
+  const ms=endsAt-(Date.now()+clockOffset);
+  if(ms<=0)return '残り時間 0:00';
+  const sec=Math.ceil(ms/1000);
+  return '残り時間 '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+}
+setInterval(()=>{$('remain').textContent=fmtRemain();},500);
 $('server').value=new URLSearchParams(location.search).get('server')
   ||localStorage.getItem('odi-server')
   ||(location.hostname==='localhost'?'ws://localhost:8787/ws':'wss://odi-server.oda-airsoft.workers.dev/ws');
@@ -97,8 +128,19 @@ function connect(){
       return;
     }
     if(m.type!=='state'||!authed)return;
+    curPhase=m.phase;endsAt=m.endsAt||null;
+    if(m.serverNow)clockOffset=m.serverNow-Date.now();
+    $('remain').textContent=fmtRemain();
     $('phase').textContent={lobby:'待機中',playing:'ゲーム中',ended:'終了'}[m.phase]
-      +(m.winner?`（チーム${m.winner}の勝ち）`:'');
+      +(m.winner?`（チーム${m.winner}の勝ち）`:m.draw?'（引き分け）':'');
+    if(m.settings){
+      const setIfIdle=(id,v)=>{const el=$(id);if(document.activeElement!==el)el.value=v;};
+      setIfIdle('rpower',String(m.settings.power));
+      setIfIdle('rhp',m.settings.hp);
+      setIfIdle('rtime',m.settings.timeLimitMin);
+      setIfIdle('rlives',m.settings.lives);
+      setIfIdle('rrespawn',m.settings.respawnSec);
+    }
     const alive=t=>m.players.filter(p=>p.team===t&&p.alive).length;
     const total=t=>m.players.filter(p=>p.team===t).length;
     $('ff').checked=!!m.friendlyFire;
@@ -114,7 +156,8 @@ function connect(){
         <td>${p.hp}
           <button data-act="hpminus" data-id="${p.key}" data-hp="${p.hp}">−</button>
           <button data-act="hpplus" data-id="${p.key}" data-hp="${p.hp}">＋</button></td>
-        <td class="${p.alive?'':'dead'}">${p.alive?'生存':'死亡'}</td>
+        <td>${p.lives||0}</td>
+        <td class="${p.alive?'':'dead'}">${p.alive?'生存':p.respawning?'復活待ち':'死亡'}</td>
         <td>${p.online?'接続中':'切断中'}</td>
         <td>受信機${p.bleRx?'○':'×'} 送信機${p.bleTx?'○':'×'}</td>
         <td>${p.alive
@@ -126,6 +169,16 @@ function connect(){
 $('bconn').onclick=connect;
 $('bstart').onclick=()=>sendWs({type:'start'});
 $('ff').onchange=()=>sendWs({type:'settings',friendlyFire:$('ff').checked});
+function sendRules(){
+  sendWs({type:'settings',settings:{
+    power:Number($('rpower').value),
+    hp:Number($('rhp').value),
+    timeLimitMin:Number($('rtime').value),
+    lives:Number($('rlives').value),
+    respawnSec:Number($('rrespawn').value),
+  }});
+}
+['rpower','rhp','rtime','rlives','rrespawn'].forEach(id=>$(id).addEventListener('change',sendRules));
 $('bend').onclick=()=>sendWs({type:'end'});
 $('rows').addEventListener('click',e=>{
   const b=e.target.closest('button[data-act]');if(!b)return;

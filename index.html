@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v15</span>
+<body><header><span class="ttl">odi</span><span class="ver">v16</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -98,6 +98,7 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <section id="scr-status" style="display:none">
 <div class="card"><h3>現在のステータス</h3>
 <div class="big">HP <span id="hp">4</span></div>
+<div style="font-size:22px">残機 <span id="lives">0</span> ／ <span id="remain">残り時間 -</span></div>
 <div id="state">実機を接続してください</div></div>
 <button data-go="connect">デバイス接続を確認する</button>
 </section>
@@ -112,6 +113,16 @@ const P_RX=[String.fromCharCode(66,50,105,77,82),String.fromCharCode(66,50,73,77
 const P_TX=[String.fromCharCode(66,50,105,95,83,84,65,78,68,65,82,68),String.fromCharCode(66,50,105,83,116,100),String.fromCharCode(66,50,73,83,84,68)];
 let rx={},tx={},ws=null,myId=null,myTeam=null,myKey=null,joined=false,pingTimer=null,joinPressed=false;
 let myFriendly=[]; // shooter ids treated as friendly (incl. self), set at game start
+let endsAt=null,clockOffset=0,curPhase='lobby';
+function fmtRemain(){
+  if(curPhase!=='playing')return '残り時間 -';
+  if(!endsAt)return '残り時間 無制限';
+  const ms=endsAt-(Date.now()+clockOffset);
+  if(ms<=0)return '残り時間 0:00';
+  const sec=Math.ceil(ms/1000);
+  return '残り時間 '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+}
+setInterval(()=>{const el=document.getElementById('remain');if(el)el.textContent=fmtRemain();},500);
 let clientId=localStorage.getItem('odi-client-id');
 if(!clientId){clientId=(crypto.randomUUID?crypto.randomUUID():
   'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,10));
@@ -168,18 +179,26 @@ function joinServer(){
       $('mest').textContent=`チーム${m.team} #${m.playerId}`;bleStatus();
       setState('待機中（本部の開始待ち）',null);if(joinPressed){joinPressed=false;show('status');}}
     if(m.type==='start')await startGame(m);
-    if(m.type==='die'){await dieCmd();setState('死亡',false);}
+    if(m.type==='die'){await dieCmd();
+      if(m.lives!=null)$('lives').textContent=m.lives;
+      setState(m.respawnSec!=null?`死亡（${m.respawnSec}秒後に復活）`:'死亡',false);}
     if(m.type==='revive'){if(rx.c2)try{await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0]));}catch(e){}
-      if(m.hp!=null)$('hp').textContent=m.hp;setState('生存',true);}
+      if(m.hp!=null)$('hp').textContent=m.hp;
+      if(m.lives!=null)$('lives').textContent=m.lives;
+      setState(curPhase==='playing'?'ゲーム中':'生存',true);}
     if(m.type==='removed'){joined=false;myId=null;myTeam=null;myKey=null;
       localStorage.removeItem('odi-joined');
       $('mest').textContent='-';setState('本部により削除されました',null);updateJoinBtn();}
-    if(m.type==='end'){await dieCmd();
-      setState(m.winner?`終了（チーム${m.winner}の勝ち）`:'終了',null);}
+    if(m.type==='end'){await dieCmd();curPhase='ended';endsAt=null;
+      setState(m.winner?`終了（チーム${m.winner}の勝ち）`:m.draw?'終了（引き分け）':'終了',null);}
     if(m.type==='state'){
+      curPhase=m.phase;endsAt=m.endsAt||null;
+      if(m.serverNow)clockOffset=m.serverNow-Date.now();
+      $('remain').textContent=fmtRemain();
       const me=m.players.find(p=>myKey?p.key===myKey:(p.playerId===myId&&p.team===myTeam));
-      if(me){$('hp').textContent=me.hp;
-        if(m.phase==='playing')setState(me.alive?'ゲーム中':'死亡',me.alive);}
+      if(me){$('hp').textContent=me.hp;$('lives').textContent=me.lives||0;
+        if(m.phase==='playing')setState(me.alive?'ゲーム中':me.respawning?'死亡（復活待ち）':'死亡',me.alive);
+        if(m.phase==='ended')setState(m.winner?`終了（チーム${m.winner}の勝ち）`:m.draw?'終了（引き分け）':'終了',null);}
     }
   };
 }
@@ -295,13 +314,18 @@ async function restore(){
 const enc=(id,team,power)=>new Uint8Array([((id+(team<<7))>>2)&0xff,id&3,power]);
 async function startGame(m){
   await wake();
-  if(!rx.c1||!tx.c1){log('実機未接続のまま開始指示');return;}
+  if(!rx.c1||!tx.c1){log('実機未接続のまま開始指示');
+    curPhase='playing';endsAt=m.endsAt||null;
+    if(m.hp!=null)$('hp').textContent=m.hp;
+    if(m.lives!=null)$('lives').textContent=m.lives;
+    return;}
   const bitmap=new Array(16).fill(0);
   myFriendly=(m.friendly||[]).slice();
   if(!myFriendly.includes(m.playerId+1))myFriendly.push(m.playerId+1);
   for(const id of myFriendly) if(id<128) bitmap[id>>3]|=1<<(id&7);
-  await rx.c1.writeValueWithoutResponse(enc(m.playerId,m.team,1));
-  await tx.c1.writeValueWithoutResponse(enc(m.playerId+1,0,1));
+  const power=(m.power!=null?m.power:1);
+  await rx.c1.writeValueWithoutResponse(enc(m.playerId,m.team,power));
+  await tx.c1.writeValueWithoutResponse(enc(m.playerId+1,0,power));
   await rx.c2.writeValueWithoutResponse(new Uint8Array([10,0])); // revive
   await rx.c2.writeValueWithoutResponse(new Uint8Array([5,1]));  // LED on
   // friendly bitmap last, byte2=0: the only form proven on hardware
@@ -310,7 +334,12 @@ async function startGame(m){
   // unproven deviations, removed in v15.
   await rx.c2.writeValueWithoutResponse(new Uint8Array([12,0,...bitmap]));
   log('味方撃ち: '+(m.friendlyFire?'有効（自分撃ちのみ無効）':'無効'));
-  $('hp').textContent=4;setState('ゲーム中',true);
+  curPhase='playing';endsAt=m.endsAt||null;
+  if(m.serverNow)clockOffset=m.serverNow-Date.now();
+  $('hp').textContent=(m.hp!=null?m.hp:4);
+  $('lives').textContent=(m.lives!=null?m.lives:0);
+  $('remain').textContent=fmtRemain();
+  setState('ゲーム中',true);
   log('開始コマンド送信');show('status');
 }
 async function dieCmd(){
