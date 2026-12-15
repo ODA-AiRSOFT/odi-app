@@ -64,7 +64,7 @@ function connect(){
       .map(p=>`<tr class="${p.online?'':'off'}">
         <td>${p.team}</td><td>${p.name.replace(/[<>&"]/g,'')}</td>
         <td>${p.hp}</td><td class="${p.alive?'':'dead'}">${p.alive?'生存':'死亡'}</td>
-        <td>${p.online?'接続中':'切断'}</td>
+        <td>${p.online?'接続中':'切断中'}</td>
         <td>受信機${p.bleRx?'○':'×'} 送信機${p.bleTx?'○':'×'}</td></tr>`).join('');
   };
 }

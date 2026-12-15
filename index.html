@@ -6,10 +6,10 @@ button{font-size:18px;padding:14px 20px;margin:6px 0;width:100%;border-radius:10
 button:disabled{background:#555}.card{background:#222;border-radius:12px;padding:14px;margin:10px 0}
 .big{font-size:40px;font-weight:bold}#log{font-size:13px;white-space:pre-wrap;color:#9c9}
 input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:4px 0;border-radius:8px;border:0}
-.dead{color:#f66}.alive{color:#6f6}.hint{font-size:14px;color:#bbb}
+.dead{color:#f66}button.reconnect{background:#d80}.alive{color:#6f6}.hint{font-size:14px;color:#bbb}
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}</style></head>
-<body><h2>odi <span style="font-size:14px;color:#888">v9</span></h2>
+<body><h2>odi <span style="font-size:14px;color:#888">v10</span></h2>
 
 <div class="card">
 <div>レシーバー: <span id="rxst">未接続</span></div>
@@ -37,6 +37,7 @@ details{color:#888;font-size:14px}</style></head>
 <div class="card"><div class="big">HP <span id="hp">4</span></div>
 <div id="state">実機を接続してください</div></div>
 <div class="card">つながらない時は、スマホのBluetoothと機器の電源を一度切って、もう一度やり直してください。</div>
+<div class="card"><a href="setup.html" style="color:#6cf;font-size:18px">機器の名前変更はこちら（事前設定）</a></div>
 <div class="card" id="log"></div>
 <script>
 const RXS='f3f70000-0440-49be-86b6-c90ddb04b4aa',TXS='612c0000-c582-4e26-9282-4f7829babb7c';
@@ -51,6 +52,12 @@ $('server').value=new URLSearchParams(location.search).get('server')
   ||localStorage.getItem('odi-server')
   ||(location.hostname==='localhost'?'ws://localhost:8787/ws':'wss://odi-server.oda-airsoft.workers.dev/ws');
 $('name').value=localStorage.getItem('odi-name')||'';
+$('team').value=localStorage.getItem('odi-team')||'A';
+const savedRxName=localStorage.getItem('odi-rxname'),savedTxName=localStorage.getItem('odi-txname');
+if(savedRxName){$('rxname').textContent='レシーバー：'+savedRxName+'（未接続）';
+  $('brx').textContent='レシーバー再接続（'+savedRxName+'）';$('brx').classList.add('reconnect');}
+if(savedTxName){$('txname').textContent='送信機：'+savedTxName+'（未接続）';
+  $('btx').textContent='送信機再接続（'+savedTxName+'）';$('btx').classList.add('reconnect');}
 async function wake(){try{await navigator.wakeLock.request('screen')}catch(e){}}
 function sendWs(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
 function bleStatus(){sendWs({type:'ble',rx:!!rx.c1,tx:!!tx.c1})}
@@ -63,17 +70,22 @@ function updateJoinBtn(){
 }
 $('name').addEventListener('input',updateJoinBtn);
 
-$('bjoin').onclick=()=>{
+function joinServer(){
   localStorage.setItem('odi-server',$('server').value);
-  localStorage.setItem('odi-name',$('name').value);
+  localStorage.setItem('odi-name',$('name').value.trim());
+  localStorage.setItem('odi-team',$('team').value);
+  localStorage.setItem('odi-joined','1');
   joined=true;updateJoinBtn();
+  if(ws){ws.onclose=null;try{ws.close();}catch(e){}}
+  clearInterval(pingTimer);
   ws=new WebSocket($('server').value);
   ws.onopen=()=>{$('srvst').textContent='接続済み';
     sendWs({type:'join',role:'player',name:$('name').value.trim(),team:$('team').value});
     bleStatus();
     pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);};
-  ws.onclose=()=>{$('srvst').textContent='切断';log('サーバー切断');
-    joined=false;myId=null;clearInterval(pingTimer);updateJoinBtn();};
+  ws.onclose=()=>{$('srvst').textContent='切断（自動で再接続します）';log('サーバー切断');
+    clearInterval(pingTimer);
+    if(joined)setTimeout(()=>{if(joined)joinServer();},3000);};
   ws.onerror=()=>log('サーバーエラー');
   ws.onmessage=async ev=>{
     const m=JSON.parse(ev.data);
@@ -90,7 +102,8 @@ $('bjoin').onclick=()=>{
         if(m.phase==='playing')setState(me.alive?'ゲーム中':'死亡',me.alive);}
     }
   };
-};
+}
+$('bjoin').onclick=joinServer;
 function setState(t,alive){$('state').textContent=t;
   $('state').className=alive===null?'':(alive?'alive':'dead');}
 
@@ -98,6 +111,9 @@ async function connect(svc,otherSvc,prefixes,wrongMsg){
  const dev=await navigator.bluetooth.requestDevice({
    filters:prefixes.map(namePrefix=>({namePrefix})),
    optionalServices:[svc,otherSvc]});
+ return attach(dev,svc,otherSvc,wrongMsg);
+}
+async function attach(dev,svc,otherSvc,wrongMsg){
  const g=await dev.gatt.connect();
  let s;
  try{s=await g.getPrimaryService(svc);}
@@ -121,7 +137,8 @@ function onNotify(label,e,nameElId){
     let end=v.indexOf(0,1); const ff=v.indexOf(255,1); if(ff>0&&(end<0||ff<end))end=ff;
     const name=new TextDecoder().decode(v.slice(1,end<0?v.length:end));
     log(label+'現在の名前: '+(name||'(空)'));
-    if(nameElId){const el=$(nameElId);el.classList.remove('warn');el.textContent=label+'：'+(name||'(名前未設定)');}
+    if(nameElId){const el=$(nameElId);el.classList.remove('warn');el.textContent=label+'：'+(name||'(名前未設定)');
+    if(name)localStorage.setItem(nameElId==='rxname'?'odi-rxname':'odi-txname',name);}
   }
   return v;
 }
@@ -131,7 +148,7 @@ async function readDevName(dev,label,nameElId){
   catch(e){log(label+'名前読み取りエラー '+e);
     $(nameElId).textContent=label+'：読み取れませんでした';}
 }
-$('brx').onclick=async()=>{try{rx=await connect(RXS,TXS,[...P_RX,'RX-'],'それは送信機です。レシーバー（MRで終わる名前）を選んでください');
+async function attachRx(promise){try{rx=await promise;$('brx').classList.remove('reconnect');$('brx').textContent='1. レシーバー接続';
  $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続: '+rx.dev.name);
  bleStatus();updateJoinBtn();
  rx.c3.addEventListener('characteristicvaluechanged',e=>{
@@ -144,8 +161,9 @@ $('brx').onclick=async()=>{try{rx=await connect(RXS,TXS,[...P_RX,'RX-'],'それ�
   $('rxst').textContent='切断';$('rxname').textContent='レシーバー：-';
   rx={};log('RX切断');bleStatus();updateJoinBtn();});
  await readDevName(rx,'レシーバー','rxname');
- }catch(e){log('RXエラー '+e);const el=$('rxname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}};
-$('btx').onclick=async()=>{try{tx=await connect(TXS,RXS,[...P_TX,'TX-'],'それはレシーバーです。送信機（STANDARDで終わる名前）を選んでください');
+ }catch(e){log('RXエラー '+e);const el=$('rxname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}}
+$('brx').onclick=()=>attachRx(connect(RXS,TXS,[...P_RX,'RX-'],'それは送信機です。レシーバー（MRで終わる名前）を選んでください'));
+async function attachTx(promise){try{tx=await promise;$('btx').classList.remove('reconnect');$('btx').textContent='2. 送信機接続';
  $('txst').textContent='接続済み '+tx.dev.name;log('TX接続: '+tx.dev.name);
  bleStatus();updateJoinBtn();
  tx.c3.addEventListener('characteristicvaluechanged',e=>onNotify('送信機',e,'txname'));
@@ -153,7 +171,24 @@ $('btx').onclick=async()=>{try{tx=await connect(TXS,RXS,[...P_TX,'TX-'],'それ�
   $('txst').textContent='切断';$('txname').textContent='送信機：-';
   tx={};log('TX切断');bleStatus();updateJoinBtn();});
  await readDevName(tx,'送信機','txname');
- }catch(e){log('TXエラー '+e);const el=$('txname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}};
+ }catch(e){log('TXエラー '+e);const el=$('txname');el.textContent=e.name==='NotFoundError'?'キャンセルしました':(e.message||('エラー: '+e));el.classList.add('warn');}}
+$('btx').onclick=()=>attachTx(connect(TXS,RXS,[...P_TX,'TX-'],'それはレシーバーです。送信機（STANDARDで終わる名前）を選んでください'));
+
+// reload restore: auto rejoin + try known BLE devices without picker
+async function restore(){
+  if(localStorage.getItem('odi-joined')==='1'&&$('name').value.trim()!==''){
+    log('前回の参加を復元します');joinServer();
+  }
+  try{
+    if(navigator.bluetooth&&navigator.bluetooth.getDevices){
+      const devs=await navigator.bluetooth.getDevices();
+      const rxDev=devs.find(d=>d.name&&[...P_RX,'RX-'].some(p=>d.name.startsWith(p)));
+      const txDev=devs.find(d=>d.name&&[...P_TX,'TX-'].some(p=>d.name.startsWith(p)));
+      if(rxDev)await attachRx(attach(rxDev,RXS,TXS,'それは送信機です'));
+      if(txDev)await attachTx(attach(txDev,TXS,RXS,'それはレシーバーです'));
+    }
+  }catch(e){log('自動再接続できませんでした。再接続ボタンを押してください');}
+}
 
 // PLAYER encoding: byte0=(playerId+(team<<7))>>2, byte1=playerId&3, byte2=power
 const enc=(id,team,power)=>new Uint8Array([((id+(team<<7))>>2)&0xff,id&3,power]);
@@ -174,4 +209,5 @@ async function dieCmd(){
   if(rx.c2)try{await rx.c2.writeValueWithoutResponse(new Uint8Array([10,1]));}catch(e){}
 }
 updateJoinBtn();
+restore();
 </script></body></html>
