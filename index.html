@@ -20,7 +20,7 @@ input,select{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin
 .devname{font-size:28px;font-weight:bold;margin:6px 0}.warn{color:#f66}
 details{color:#888;font-size:14px}
 h3{margin:4px 0 10px;font-size:20px}</style></head>
-<body><header><span class="ttl">odi</span><span class="ver">v17</span>
+<body><header><span class="ttl">odi</span><span class="ver">v18</span>
 <button id="burger">☰</button></header>
 <nav id="menu">
 <a href="#" data-go="top">TOP</a>
@@ -68,12 +68,10 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 </div>
 <div class="card">
 <div class="devname" id="rxname2">レシーバー：-</div>
-<input id="rxnew" placeholder="新しい名前（例: さとう）">
 <button id="bnamerx" disabled>レシーバーの名前を変更</button>
 </div>
 <div class="card">
 <div class="devname" id="txname2">送信機：-</div>
-<input id="txnew" placeholder="新しい名前（例: さとう）">
 <button id="bnametx" disabled>送信機の名前を変更</button>
 </div>
 <div class="hint">変更すると読み戻して、大きな表示が新しい名前になります。確認できたら次へ進んでください。接続は切れません。</div>
@@ -109,6 +107,16 @@ h3{margin:4px 0 10px;font-size:20px}</style></head>
 <button data-go="connect">デバイス接続を確認する</button>
 </section>
 
+<div id="renamemodal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50">
+<div class="card" style="margin:20vh 16px 0">
+<h3 id="renametitle">名前を変更</h3>
+<div class="hint" id="renamecur"></div>
+<input id="renameinput" placeholder="新しい名前（例: さとう）">
+<div class="hint">12バイトまで（日本語4文字まで）。Enterキーでも変更できます。</div>
+<div class="warn" id="renameerr"></div>
+<button id="renamesubmit">この名前に変更する</button>
+<button id="renamecancel" class="disc">キャンセル</button>
+</div></div>
 <div class="card" id="log"></div>
 </main>
 <script>
@@ -124,8 +132,11 @@ let roles=[{id:'infantry',name:'歩兵',medic:false},{id:'medic',name:'メディ
 let myStatus='alive',myMedic=false;
 function renderRoles(){
   const sel=$('role');const cur=sel.value||localStorage.getItem('odi-role')||'';
-  sel.innerHTML=roles.map(r=>`<option value="${r.id}">${r.name}${r.medic?'（メディック）':''}</option>`).join('');
-  if(roles.some(r=>r.id===cur))sel.value=cur;
+  const named=roles.filter(r=>r.name);
+  sel.innerHTML=named.length
+    ?named.map(r=>`<option value="${r.id}">${r.name}${r.medic?'（メディック）':''}</option>`).join('')
+    :'<option value="">役割が未設定です</option>';
+  if(named.some(r=>r.id===cur))sel.value=cur;
 }
 function fmtRemain(){
   if(curPhase!=='playing')return '残り時間 -';
@@ -286,8 +297,8 @@ async function readDevName(dev,label,nameElId){
     [nameElId,nameElId+'2'].forEach(id=>{const el=$(id);if(el)el.textContent=label+'：読み取れませんでした';});}
 }
 // NAME_CHANGE: [2, UTF-8 name (max 12 bytes), 0 padding] = 20 bytes, then read back
-async function setDevName(dev,label,inputId){
-  const name=$(inputId).value.trim();
+async function setDevName(dev,label,nameValue){
+  const name=String(nameValue||'').trim();
   if(!name){log('新しい名前を入力してください');return;}
   if(!dev.c2){log(label+'未接続');return;}
   let trimmed=name;
@@ -300,8 +311,30 @@ async function setDevName(dev,label,inputId){
   await dev.c2.writeValueWithoutResponse(new Uint8Array([1])); // NAME_READ
   log('大きな表示が新しい名前になれば書き込み成功です');
 }
-$('bnamerx').onclick=()=>setDevName(rx,'レシーバー','rxnew');
-$('bnametx').onclick=()=>setDevName(tx,'送信機','txnew');
+let renameKind=null;
+function openRename(kind){
+  renameKind=kind;
+  const label=kind==='rx'?'レシーバー':'送信機';
+  $('renametitle').textContent=label+'の名前を変更';
+  $('renamecur').textContent='現在: '+$(kind+'name2').textContent;
+  $('renameinput').value='';$('renameerr').textContent='';
+  $('renamemodal').style.display='block';
+  $('renameinput').focus();
+}
+function closeRename(){$('renamemodal').style.display='none';renameKind=null;}
+async function submitRename(){
+  if(!renameKind)return;
+  const name=$('renameinput').value.trim();
+  if(!name){$('renameerr').textContent='新しい名前を入力してください';return;}
+  const kind=renameKind;closeRename();
+  await setDevName(kind==='rx'?rx:tx,kind==='rx'?'レシーバー':'送信機',name);
+}
+$('bnamerx').onclick=()=>openRename('rx');
+$('bnametx').onclick=()=>openRename('tx');
+$('renamesubmit').onclick=submitRename;
+$('renamecancel').onclick=closeRename;
+$('renameinput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();submitRename();}});
+$('renamemodal').addEventListener('click',e=>{if(e.target===$('renamemodal'))closeRename();});
 async function attachRx(promise){try{rx=await promise;$('brx').classList.remove('reconnect');$('brx').textContent='1. レシーバー接続';
  $('rxst').textContent='接続済み '+rx.dev.name;log('RX接続: '+rx.dev.name);
  bleStatus();updateJoinBtn();

@@ -25,7 +25,7 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 .rule{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:18px}
 .rule label{flex:1}.rule input,.rule select{width:130px;font-size:18px;padding:10px;border-radius:8px;border:0;box-sizing:border-box}
 #remain{font-size:28px;font-weight:bold}</style></head>
-<body><header><span class="ttl">odi 本部</span><span class="ver">v17</span>
+<body><header><span class="ttl">odi 本部</span><span class="ver">v18</span>
 <button id="burger" onclick="var m=document.getElementById('menu');m.style.display=m.style.display==='block'?'none':'block'">☰</button></header>
 <nav id="menu">
 <a href="index.html#top">TOP</a>
@@ -34,6 +34,7 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 <a href="index.html#join">ゲーム参加</a>
 <a href="index.html#status">現在のステータス</a>
 <a href="hq.html">本部画面</a>
+<a href="roles.html">役割マスタ</a>
 </nav>
 <div id="crumb"><a href="index.html#top">TOP</a><span class="sep">＞</span><b>本部画面</b></div>
 <main>
@@ -72,9 +73,8 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 </div>
 <div class="card">
 <h3>役割マスタ</h3>
-<div id="rolelist"></div>
-<button id="baddrole">役割を追加</button>
-<div style="font-size:14px;color:#bbb">攻撃力は役割ごとに決まります。被弾時HP減少は、撃たれた時に減るHPの量です（即退場の役割も作れます）。変更は次回のゲーム開始から反映されます。参加者はゲーム参加画面で役割を選びます。</div>
+<a href="roles.html"><button>役割マスタを設定する</button></a>
+<div style="font-size:14px;color:#bbb">役割名・攻撃力（数値）・メディック可否は別ページで設定します。参加者ごとの役割は下の一覧でも変更できます。</div>
 </div>
 <div class="card"><table>
 <thead><tr><th>チーム</th><th>名前</th><th>役割</th><th>HP</th><th>状態</th><th>接続</th><th>実機</th><th>操作</th></tr></thead>
@@ -86,36 +86,8 @@ button.kill{background:#a33}button.revive{background:#2a7}button.del{background:
 const $=id=>document.getElementById(id);
 let ws=null,pingTimer=null,reconnectTimer=null,hqPass='',authed=false;
 let endsAt=null,clockOffset=0,curPhase='lobby';
-let roles=[],rolesJson='';
+let roles=[];
 const esc=t=>String(t).replace(/[<>&"]/g,'');
-function renderRoles(){
-  $('rolelist').innerHTML=roles.map((r,i)=>`<div class="rule" style="flex-wrap:wrap">
-    <input data-role="${i}" data-field="name" value="${esc(r.name)}" style="width:130px" placeholder="役割名">
-    <select data-role="${i}" data-field="power">
-      <option value="0"${r.power===0?' selected':''}>攻撃力 弱</option>
-      <option value="1"${r.power===1?' selected':''}>攻撃力 中</option>
-      <option value="2"${r.power===2?' selected':''}>攻撃力 強</option></select>
-    <select data-role="${i}" data-field="hpLoss">
-      <option value="1"${r.hpLoss===1?' selected':''}>被弾時HP-1</option>
-      <option value="2"${r.hpLoss===2?' selected':''}>被弾時HP-2</option>
-      <option value="3"${r.hpLoss===3?' selected':''}>被弾時HP-3</option>
-      <option value="99"${r.hpLoss>=99?' selected':''}>被弾で即退場</option></select>
-    <label style="flex:none"><input type="checkbox" data-role="${i}" data-field="medic"${r.medic?' checked':''} style="width:auto;transform:scale(1.4)"> メディック</label>
-    <button class="del" data-delrole="${i}" style="width:auto">削除</button></div>`).join('');
-  document.querySelectorAll('#rolelist [data-field]').forEach(el=>{
-    el.addEventListener('change',()=>{
-      const r=roles[Number(el.dataset.role)];if(!r)return;
-      if(el.dataset.field==='name')r.name=el.value.trim()||r.name;
-      if(el.dataset.field==='power')r.power=Number(el.value);
-      if(el.dataset.field==='hpLoss')r.hpLoss=Number(el.value);
-      if(el.dataset.field==='medic')r.medic=el.checked;
-      sendRoles();
-    });});
-  document.querySelectorAll('#rolelist [data-delrole]').forEach(b=>b.onclick=()=>{
-    if(roles.length<=1){alert('役割は最低1つ必要です');return;}
-    roles.splice(Number(b.dataset.delrole),1);sendRoles();renderRoles();});
-}
-function sendRoles(){rolesJson=JSON.stringify(roles);sendWs({type:'settings',roles});}
 function fmtRemain(){
   if(curPhase!=='playing'||!endsAt)return '';
   const ms=endsAt-(Date.now()+clockOffset);
@@ -164,11 +136,7 @@ function connect(){
       setIfIdle('rhp',m.settings.hp);
       setIfIdle('rtime',m.settings.timeLimitMin);
     }
-    if(Array.isArray(m.roles)){
-      const j=JSON.stringify(m.roles);
-      const editing=$('rolelist').contains(document.activeElement);
-      if(j!==rolesJson&&!editing){roles=m.roles;rolesJson=j;renderRoles();}
-    }
+    if(Array.isArray(m.roles))roles=m.roles;
     const standing=t=>m.players.filter(p=>p.team===t&&p.status!=='retired').length;
     const injured=t=>m.players.filter(p=>p.team===t&&p.status==='injured').length;
     const total=t=>m.players.filter(p=>p.team===t).length;
@@ -182,7 +150,10 @@ function connect(){
           <option value="A"${p.team==='A'?' selected':''}>A</option>
           <option value="B"${p.team==='B'?' selected':''}>B</option></select></td>
         <td>${esc(p.name)}</td>
-        <td>${esc(p.roleName||'-')}${p.medic?'（メディック）':''}</td>
+        <td><select data-act="role" data-id="${p.key}">
+          ${roles.filter(r=>r.name||r.id===p.roleId).map(r=>
+            `<option value="${esc(r.id)}"${r.id===p.roleId?' selected':''}>${esc(r.name||'(名前未設定)')}${r.medic?'（メディック）':''}</option>`).join('')}
+          </select></td>
         <td>${p.hp}
           <button data-act="hpminus" data-id="${p.key}" data-hp="${p.hp}">−</button>
           <button data-act="hpplus" data-id="${p.key}" data-hp="${p.hp}">＋</button></td>
@@ -209,9 +180,6 @@ function sendRules(){
   }});
 }
 ['rhp','rtime'].forEach(id=>$(id).addEventListener('change',sendRules));
-$('baddrole').onclick=()=>{
-  roles.push({id:'role'+Date.now().toString(36),name:'新しい役割',power:1,medic:false,hpLoss:1});
-  sendRoles();renderRoles();};
 $('bend').onclick=()=>sendWs({type:'end'});
 $('rows').addEventListener('click',e=>{
   const b=e.target.closest('button[data-act]');if(!b)return;
@@ -225,8 +193,10 @@ $('rows').addEventListener('click',e=>{
     sendWs({type:'admin',action:'remove',id});
 });
 $('rows').addEventListener('change',e=>{
-  const sel=e.target.closest('select[data-act="team"]');if(!sel)return;
-  sendWs({type:'admin',action:'team',id:sel.dataset.id,team:sel.value});
+  const teamSel=e.target.closest('select[data-act="team"]');
+  if(teamSel){sendWs({type:'admin',action:'team',id:teamSel.dataset.id,team:teamSel.value});return;}
+  const roleSel=e.target.closest('select[data-act="role"]');
+  if(roleSel)sendWs({type:'admin',action:'role',id:roleSel.dataset.id,roleId:roleSel.value});
 });
 function submitPass(){
   hqPass=$('pass').value;$('gateerr').textContent='';
