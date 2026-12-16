@@ -1,0 +1,904 @@
+// odi game server: Cloudflare Worker + Durable Object (single room "main")
+// v30: team display names (HQ-editable) persist in master storage and
+// are broadcast to every client (join screen included, before joining).
+// HP/status state is authoritative here. Clients only report hit events.
+// v23: default roles split FO and medic into separate roles. Saved
+// data is never overwritten/deleted: if a saved master still has the
+// old combined FO-medic role and no separate FO/medic, the two new
+// defaults are appended once (migration flag) and the old role stays
+// for HQ to delete manually.
+// v22: game progression (hit / medicRevive) only while phase==='playing';
+// lobby/ended hits are rejected here and not even sent by the client.
+// HQ manual status changes stay available in any phase, and HQ
+// "injure" now costs 1 HP exactly like a hit (hp<=0 -> retired).
+// v21: role master / settings / friendlyFire persist in Durable Object
+// storage. Before v21 they lived in memory only, so they survived some
+// deploys (instance not evicted) and vanished on others.
+// HQ password is a Worker secret (HQ_PASS), never committed to the repo.
+
+// attack = damage value dealt (1, 2 or 4); device power = log2(attack)
+// seeded only when storage has no roles yet; never overwrites saved data
+const DEFAULT_ROLES = [
+  { id: 'platoon-leader', name: '小隊長', attack: 2, medic: false, selfHeal: false },
+  { id: 'squad-leader', name: '分隊長', attack: 2, medic: false, selfHeal: false },
+  { id: 'rifleman', name: 'ライフルマン', attack: 2, medic: false, selfHeal: false },
+  { id: 'sniper', name: '狙撃手', attack: 2, medic: false, selfHeal: false },
+  { id: 'machine-gunner', name: '機関銃手', attack: 2, medic: false, selfHeal: false },
+  { id: 'fo', name: 'FO', attack: 2, medic: false, selfHeal: false },
+  { id: 'medic', name: 'メディック', attack: 2, medic: true, selfHeal: false },
+];
+
+function sanitizeAttack(r) {
+  // accept new numeric damage value; fall back to legacy power (0/1/2)
+  let n = Number(r.attack);
+  if (!Number.isFinite(n) && Number.isFinite(Number(r.power)))
+    n = Math.pow(2, Math.max(0, Math.min(2, Math.round(Number(r.power)))));
+  if (!Number.isFinite(n)) n = 2;
+  // device only supports damage 1/2/4: snap to the nearest supported value
+  return n < 1.5 ? 1 : n < 3 ? 2 : 4;
+}
+
+function sanitizeTeamNames(input, fallback) {
+  const out = { A: fallback.A, B: fallback.B };
+  if (input && typeof input === 'object') {
+    for (const t of ['A', 'B']) {
+      if (input[t] !== undefined) {
+        const name = String(input[t] || '').trim().slice(0, 20);
+        out[t] = name || t; // blank resets to the plain letter
+      }
+    }
+  }
+  return out;
+}
+
+// v40: HQ-editable voice settings (voice type / rate / per-event sounds),
+// persisted in master storage and broadcast to every client. Each event
+// plays fx1 -> fx2 -> speech text (blank = silent) -> fx3 on the device.
+// The v39 squelch+utterance x3 repetition is abolished.
+const EVENT_KEYS = ['join','start','hit','call','heal','medic','allyDown','retire',
+  'remain5','remain1','remain30','win','lose','draw','end','connect','disconnect','hqVoice'];
+const FX_OPTIONS = ['','hit','call','heal','notify','ally-down','disconnect','connect',
+  'count-beep','count-go','countdown','start','end','hotaru','win','lose',
+  'radio-start','radio-end','radio-hiss'];
+const DEFAULT_EVENT_SOUNDS = {
+  join: { fx1: 'connect', fx2: 'notify', text: '', fx3: '' },
+  start: { fx1: 'countdown', fx2: '', text: '作戦開始', fx3: '' },
+  hit: { fx1: 'hit', fx2: '', text: '', fx3: '' },
+  call: { fx1: 'call', fx2: '', text: '', fx3: '' },
+  heal: { fx1: 'heal', fx2: '', text: '', fx3: '' },
+  medic: { fx1: '', fx2: '', text: '負傷者あり', fx3: '' },
+  allyDown: { fx1: 'ally-down', fx2: '', text: '', fx3: '' },
+  retire: { fx1: '', fx2: '', text: '戦闘不能。退場してください', fx3: 'hotaru' },
+  remain5: { fx1: '', fx2: '', text: '残り5分', fx3: '' },
+  remain1: { fx1: '', fx2: '', text: '残り1分', fx3: '' },
+  remain30: { fx1: '', fx2: '', text: '残り30秒', fx3: '' },
+  win: { fx1: 'win', fx2: '', text: '作戦成功', fx3: '' },
+  lose: { fx1: 'lose', fx2: '', text: '作戦失敗', fx3: '' },
+  draw: { fx1: '', fx2: '', text: '引き分け', fx3: '' },
+  end: { fx1: 'end', fx2: '', text: 'ゲーム終了', fx3: '' },
+  connect: { fx1: 'connect', fx2: '', text: '', fx3: '' },
+  disconnect: { fx1: 'disconnect', fx2: '', text: '', fx3: '' },
+  hqVoice: { fx1: 'notify', fx2: 'radio-start', text: '', fx3: 'radio-end' },
+};
+const DEFAULT_VOICE_SETTINGS = {
+  voice: 'Charon', rate: 1.5,
+  events: JSON.parse(JSON.stringify(DEFAULT_EVENT_SOUNDS)),
+};
+// v43: Google Chirp 3 HD ja-JP voices (30). Generation happens only
+// inside this Durable Object, requested over the existing WebSocket:
+// authenticated HQ (any voice, free text <=100 chars) or a joined
+// player (only the current fixed event lines, settings voice/rate).
+// There is no public HTTP TTS endpoint to abuse.
+const CHIRP_MALE = ['Achird','Algenib','Algieba','Alnilam','Charon','Enceladus','Fenrir','Iapetus','Orus','Puck','Rasalgethi','Sadachbia','Sadaltager','Schedar','Umbriel','Zubenelgenubi'];
+const CHIRP_FEMALE = ['Achernar','Aoede','Autonoe','Callirrhoe','Despina','Erinome','Gacrux','Kore','Laomedeia','Leda','Pulcherrima','Sulafat','Vindemiatrix','Zephyr'];
+const CHIRP_VOICES = [...CHIRP_MALE, ...CHIRP_FEMALE];
+const TTS_MAX_CHARS = 100;
+const TTS_DAILY_CHAR_BUDGET = 30000; // generated chars/day (cache hits free)
+const TTS_CACHE_MAX = 240;           // cached mp3 entries in DO storage
+function sanitizeVoiceSettings(input, fallback) {
+  const base = fallback && fallback.events ? fallback : DEFAULT_VOICE_SETTINGS;
+  const out = JSON.parse(JSON.stringify(base));
+  if (!out.events) out.events = JSON.parse(JSON.stringify(DEFAULT_EVENT_SOUNDS));
+  delete out.texts; // v39 shape, migrated into events below
+  if (!input || typeof input !== 'object') return out;
+  if (CHIRP_VOICES.includes(input.voice)) out.voice = input.voice;
+  else if (typeof input.voiceType === 'string') // migrate v41 device-voice types
+    out.voice = input.voiceType.startsWith('female') ? 'Kore' : 'Charon';
+  delete out.voiceType;
+  const r = Number(input.rate);
+  if (Number.isFinite(r)) out.rate = Math.max(0.6, Math.min(2.2, r));
+  if (input.events && typeof input.events === 'object') {
+    for (const k of EVENT_KEYS) {
+      const e = input.events[k];
+      if (!e || typeof e !== 'object') continue;
+      for (const f of ['fx1', 'fx2', 'fx3'])
+        if (FX_OPTIONS.includes(e[f])) out.events[k][f] = e[f];
+      // blank text is a valid setting (no speech), keep it as-is
+      if (typeof e.text === 'string') out.events[k].text = e.text.trim().slice(0, 60);
+    }
+  } else if (input.texts && typeof input.texts === 'object') {
+    // migrate v39 saved texts into the matching event rows
+    for (const k of Object.keys(input.texts)) {
+      if (out.events[k] && typeof input.texts[k] === 'string' && input.texts[k].trim())
+        out.events[k].text = input.texts[k].trim().slice(0, 60);
+    }
+  }
+  return out;
+}
+
+function sanitizeRoles(input, fallback) {
+  if (!Array.isArray(input)) return fallback;
+  const seen = new Set();
+  const roles = [];
+  for (const r of input.slice(0, 20)) {
+    if (!r || typeof r !== 'object') continue;
+    // empty name allowed: a newly added role starts blank until HQ types it
+    const name = String(r.name || '').trim().slice(0, 20);
+    let id = String(r.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+    if (!id || seen.has(id)) id = 'role' + (roles.length + 1) + '-' + Math.random().toString(36).slice(2, 7);
+    seen.add(id);
+    roles.push({
+      id, name,
+      attack: sanitizeAttack(r),
+      medic: !!r.medic,
+      selfHeal: !!r.selfHeal,
+    });
+  }
+  return roles.length ? roles : fallback;
+}
+
+export class GameRoom {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env || {};
+    this.ttsInflight = new Map(); // cache key -> Promise<Uint8Array|null>
+    this.clients = new Map(); // ws -> {role, key}
+    this.players = new Map(); // key (clientId or `${team}:${playerId}`) -> player record
+    this.phase = 'lobby'; // lobby | playing | ended
+    this.winner = null;
+    this.friendlyFire = false; // HQ setting, default: friendly fire OFF
+    // game-common settings (HQ-editable; applied from the next game start)
+    // hp = number of times a player can be recovered by a medic
+    this.settings = { hp: 4, timeLimitMin: 0 };
+    this.rules = { ...this.settings }; // snapshot in effect for current game
+    this.roles = DEFAULT_ROLES.map(r => ({ ...r })); // role master (HQ-editable)
+    this.teamNames = { A: 'A', B: 'B' }; // display names (HQ-editable)
+    this.voiceSettings = sanitizeVoiceSettings(null); // v40 HQ-editable
+    this.rolesV23Migrated = false;
+    this.gameRoles = this.roles; // snapshot in effect for current game
+    this.endsAt = null; // epoch ms when the current game times out
+    this.draw = false;
+    this.gameTimer = null;
+    this.healTokens = new Map(); // v49: one-time QR heal tokens
+    // restore persisted master data before serving any request; seed
+    // defaults into storage only when nothing has been saved yet
+    this.loaded = state.blockConcurrencyWhile(async () => {
+      const saved = await state.storage.get('master');
+      if (saved && Array.isArray(saved.roles) && saved.roles.length) {
+        this.roles = sanitizeRoles(saved.roles, this.roles);
+        if (saved.settings) {
+          if (Number.isFinite(saved.settings.hp)) this.settings.hp = saved.settings.hp;
+          if (Number.isFinite(saved.settings.timeLimitMin))
+            this.settings.timeLimitMin = saved.settings.timeLimitMin;
+          this.rules = { ...this.settings };
+        }
+        if (saved.friendlyFire !== undefined)
+          this.friendlyFire = !!saved.friendlyFire;
+        if (saved.teamNames)
+          this.teamNames = sanitizeTeamNames(saved.teamNames, this.teamNames);
+        if (saved.voiceSettings)
+          this.voiceSettings = sanitizeVoiceSettings(saved.voiceSettings, this.voiceSettings);
+        this.rolesV23Migrated = !!saved.rolesV23Migrated;
+        if (!this.rolesV23Migrated) {
+          // one-time migration: split the old combined FO-medic default
+          // by appending separate FO / medic defaults. The combined role
+          // is user data now, so it is kept (HQ can delete it manually).
+          const hasCombined = this.roles.some(r =>
+            r.id === 'fo-medic' || r.name === 'FOメディック');
+          const hasFo = this.roles.some(r => r.id === 'fo' || r.name === 'FO');
+          const hasMedic = this.roles.some(r =>
+            r.id === 'medic' || r.name === 'メディック');
+          if (hasCombined && !hasFo)
+            this.roles.push({ id: 'fo', name: 'FO', attack: 2, medic: false, selfHeal: false });
+          if (hasCombined && !hasMedic)
+            this.roles.push({ id: 'medic', name: 'メディック', attack: 2, medic: true, selfHeal: false });
+          this.rolesV23Migrated = true;
+          this.saveMaster();
+        }
+        this.gameRoles = this.roles;
+      } else {
+        await state.storage.put('master', this.masterData());
+      }
+    });
+  }
+
+  masterData() {
+    return {
+      roles: this.roles, settings: this.settings,
+      friendlyFire: this.friendlyFire, teamNames: this.teamNames,
+      voiceSettings: this.voiceSettings,
+      rolesV23Migrated: this.rolesV23Migrated,
+    };
+  }
+  saveMaster() {
+    const put = this.state.storage.put('master', this.masterData());
+    if (this.state.waitUntil) this.state.waitUntil(put.catch(() => {}));
+    else put.catch(() => {});
+  }
+
+  // ---- v43 Chirp 3 HD speech generation (server-side only) ----
+  async ttsCacheKey(text, voice, rate) {
+    const data = new TextEncoder().encode(text + '|' + voice + '|' + rate);
+    const hash = await crypto.subtle.digest('SHA-256', data);
+    return 'tts:' + [...new Uint8Array(hash)]
+      .map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  // returns mp3 bytes or null (no key / budget / API failure).
+  // Cache: DO storage binary value keyed by hash(text|voice|rate).
+  // v43: cache peek so rate limiting only counts real generations.
+  // Cache hits are free and instant; counting them meant a few HQ
+  // voice changes (preview + event-line prefetch each) exhausted the
+  // per-connection limit, previews failed, and clients fell back to
+  // the device voice (different person / silent on iPhone).
+  async ttsCached(text, voice, rate) {
+    text = String(text || '').trim().slice(0, TTS_MAX_CHARS);
+    if (!text || !CHIRP_VOICES.includes(voice)) return null;
+    rate = Math.round(Math.max(0.6, Math.min(2.0, Number(rate) || 1.0)) * 10) / 10;
+    const key = await this.ttsCacheKey(text, voice, rate);
+    const cached = await this.state.storage.get(key);
+    return cached ? new Uint8Array(cached) : null;
+  }
+  async synthesize(text, voice, rate) {
+    text = String(text || '').trim().slice(0, TTS_MAX_CHARS);
+    if (!text || !CHIRP_VOICES.includes(voice)) return null;
+    rate = Math.max(0.6, Math.min(2.0, Number(rate) || 1.0));
+    rate = Math.round(rate * 10) / 10;
+    const key = await this.ttsCacheKey(text, voice, rate);
+    const cached = await this.state.storage.get(key);
+    if (cached) return new Uint8Array(cached);
+    if (this.ttsInflight.has(key)) return this.ttsInflight.get(key);
+    const job = (async () => {
+      try {
+        if (!this.env.GOOGLE_TTS_API_KEY) return null;
+        // daily generation budget (cache hits above are free)
+        const day = new Date().toISOString().slice(0, 10);
+        const budget = await this.state.storage.get('ttsBudget') || {};
+        const used = budget.day === day ? (budget.chars || 0) : 0;
+        if (used + text.length > TTS_DAILY_CHAR_BUDGET) return null;
+        const res = await fetch(
+          'https://texttospeech.googleapis.com/v1/text:synthesize', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': this.env.GOOGLE_TTS_API_KEY,
+            },
+            body: JSON.stringify({
+              input: { text },
+              voice: { languageCode: 'ja-JP', name: 'ja-JP-Chirp3-HD-' + voice },
+              audioConfig: { audioEncoding: 'MP3', speakingRate: rate },
+            }),
+          });
+        if (!res.ok) return null;
+        const json = await res.json();
+        if (!json.audioContent) return null;
+        const bin = atob(json.audioContent);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        await this.state.storage.put('ttsBudget',
+          { day, chars: used + text.length });
+        await this.state.storage.put(key, bytes.buffer);
+        // bound cache size: evict oldest entries beyond the cap
+        const index = await this.state.storage.get('ttsIndex') || [];
+        index.push(key);
+        while (index.length > TTS_CACHE_MAX) {
+          const old = index.shift();
+          await this.state.storage.delete(old);
+        }
+        await this.state.storage.put('ttsIndex', index);
+        return bytes;
+      } catch {
+        return null;
+      } finally {
+        this.ttsInflight.delete(key);
+      }
+    })();
+    this.ttsInflight.set(key, job);
+    return job;
+  }
+  static bytesToBase64(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000)
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  // pre-generate the fixed event lines for the current voice/rate so
+  // announcements are cache hits (instant) when they fire
+  pregenerateEventVoices() {
+    const texts = new Set();
+    for (const k of EVENT_KEYS) {
+      const t = this.voiceSettings.events[k] &&
+        this.voiceSettings.events[k].text;
+      if (t && t.trim()) texts.add(t.trim());
+    }
+    const job = (async () => {
+      for (const t of texts)
+        await this.synthesize(t, this.voiceSettings.voice,
+          this.voiceSettings.rate);
+    })();
+    if (this.state.waitUntil) this.state.waitUntil(job.catch(() => {}));
+    else job.catch(() => {});
+  }
+
+  // v51: wounded body parts, in injury order
+  // (left arm -> right leg -> right arm -> left leg, soldier's own
+  // left/right). parts[i]: 0 normal, 1 injured (red), 2 bandaged.
+  // woundNext is the next part to injure; it wraps modulo 4 so an HP
+  // setting above 4 re-injures parts in the same order (a bandaged
+  // part turns red again) instead of breaking.
+  resetParts(p) { p.parts = [0, 0, 0, 0]; p.woundNext = 0; }
+  ensureParts(p) {
+    if (!Array.isArray(p.parts) || p.parts.length !== 4) this.resetParts(p);
+    if (!Number.isInteger(p.woundNext)) p.woundNext = 0;
+  }
+  injureParts(p, n) {
+    this.ensureParts(p);
+    for (let i = 0; i < n; i++) {
+      p.parts[p.woundNext % 4] = 1;
+      p.woundNext = (p.woundNext + 1) % 4;
+    }
+  }
+  healParts(p) { // medic/HQ recovery: red parts become bandaged
+    this.ensureParts(p);
+    p.parts = p.parts.map(v => (v === 1 ? 2 : v));
+  }
+  partsOf(p) { this.ensureParts(p); return [...p.parts]; }
+
+  // v49: QR proximity heal tokens. An injured player requests a
+  // one-time token; a medic must physically scan the QR shown on the
+  // injured player's screen. Tokens expire in 45s and are single-use.
+  clearHealTokens(key) {
+    for (const [t, rec] of this.healTokens)
+      if (rec.key === key) this.healTokens.delete(t);
+  }
+  issueHealToken(player) {
+    const now = Date.now();
+    for (const [t, rec] of this.healTokens)
+      if (rec.exp <= now || rec.used) this.healTokens.delete(t);
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const token = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+    const exp = now + 45000;
+    this.healTokens.set(token, { key: player.key, exp, used: false });
+    return { token, exp };
+  }
+
+  async fetch(request) {
+    await this.loaded;
+    if (request.headers.get('Upgrade') !== 'websocket') {
+      return new Response('odi server ok', { status: 200 });
+    }
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.accept();
+    this.clients.set(server, { role: null });
+    server.addEventListener('message', (ev) => this.onMessage(server, ev.data));
+    const drop = () => this.onClose(server);
+    server.addEventListener('close', drop);
+    server.addEventListener('error', drop);
+    // role master is public so the join screen can offer role selection
+    // before joining (player state itself stays behind join/auth)
+    this.send(server, { type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  send(ws, obj) { try { ws.send(JSON.stringify(obj)); } catch {} }
+  broadcast(obj) { for (const ws of this.clients.keys()) this.send(ws, obj); }
+
+  roleOf(p, snapshot) {
+    const list = snapshot ? this.gameRoles : this.roles;
+    return list.find(r => r.id === p.roleId) || list[0];
+  }
+
+  publicState() {
+    return {
+      type: 'state',
+      phase: this.phase,
+      winner: this.winner,
+      friendlyFire: this.friendlyFire,
+      settings: this.settings,
+      rules: this.rules,
+      roles: this.roles,
+      teamNames: this.teamNames,
+      voiceSettings: this.voiceSettings,
+      endsAt: this.endsAt,
+      draw: this.draw,
+      serverNow: Date.now(),
+      players: [...this.players.values()].map(p => {
+        const role = this.roleOf(p, this.phase === 'playing');
+        return {
+          key: p.key, playerId: p.playerId, name: p.name, team: p.team,
+          hp: p.hp, status: p.status, alive: p.status === 'alive',
+          parts: this.partsOf(p),
+          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx,
+          roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
+          selfHeal: !!role.selfHeal,
+        };
+      }),
+    };
+  }
+  broadcastState() { this.broadcast(this.publicState()); }
+
+  allocId(team, exceptKey) {
+    const used = new Set([...this.players.values()]
+      .filter(p => p.team === team && p.key !== exceptKey)
+      .map(p => p.playerId));
+    let id = 1;
+    while (used.has(id)) id++;
+    return id;
+  }
+
+  connOf(key) {
+    for (const [ws, c] of this.clients) {
+      if (c.role === 'player' && c.key === key) return ws;
+    }
+    return null;
+  }
+  notifyPlayer(p, obj) {
+    const ws = this.connOf(p.key);
+    if (ws) this.send(ws, obj);
+  }
+  sendJoined(p) {
+    this.notifyPlayer(p, {
+      type: 'joined', key: p.key, playerId: p.playerId, team: p.team,
+      roleId: this.roleOf(p, false).id,
+    });
+  }
+
+  async onMessage(ws, data) {
+    let msg;
+    try { msg = JSON.parse(data); } catch { return; }
+    const conn = this.clients.get(ws);
+    if (!conn) return;
+
+    if (msg.type === 'ping') { this.send(ws, { type: 'pong' }); return; }
+
+    // v43: speech request over WS. HQ (authenticated) may request any
+    // voice / text (preview + event test); a joined player may only
+    // request the current fixed event lines at the settings voice/rate.
+    if (msg.type === 'tts') {
+      const reqId = String(msg.reqId || '').slice(0, 32);
+      let text = String(msg.text || '').trim().slice(0, TTS_MAX_CHARS);
+      let voice = this.voiceSettings.voice;
+      let rate = this.voiceSettings.rate;
+      let error = null;
+      if (conn.role === 'hq') {
+        if (CHIRP_VOICES.includes(msg.voice)) voice = msg.voice;
+        if (Number.isFinite(Number(msg.rate))) rate = Number(msg.rate);
+      } else if (conn.role === 'player') {
+        const allowed = new Set(EVENT_KEYS.map(k =>
+          (this.voiceSettings.events[k].text || '').trim()));
+        if (!allowed.has(text)) { text = ''; error = 'not-allowed'; }
+      } else {
+        text = ''; error = 'not-allowed';
+      }
+      if (!text && !error) error = 'empty';
+      let bytes = text ? await this.ttsCached(text, voice, rate) : null;
+      if (text && !bytes) {
+        // v43: only real generations count toward the limit (90/min:
+        // previewing all 30 voices plus event lines stays under it);
+        // the daily character budget still caps total cost.
+        const now = Date.now();
+        conn.ttsTimes = (conn.ttsTimes || []).filter(t => now - t < 60000);
+        if (conn.ttsTimes.length >= 90) {
+          error = 'rate-limit';
+        } else {
+          conn.ttsTimes.push(now);
+          bytes = await this.synthesize(text, voice, rate);
+          if (!bytes) error = 'generate-failed';
+        }
+      }
+      this.send(ws, {
+        type: 'ttsAudio', reqId,
+        audio: bytes ? GameRoom.bytesToBase64(bytes) : null,
+        error: bytes ? null : error,
+      });
+      return;
+    }
+
+    if (msg.type === 'join') {
+      if (msg.role === 'hq') {
+        if (!this.env.HQ_PASS || String(msg.pass || '') !== this.env.HQ_PASS) {
+          conn.role = null;
+          this.send(ws, { type: 'auth', ok: false });
+          return;
+        }
+        conn.role = 'hq';
+        this.send(ws, { type: 'auth', ok: true });
+        this.send(ws, this.publicState());
+        return;
+      }
+      const team = msg.team === 'B' ? 'B' : 'A';
+      const name = String(msg.name || 'no-name').slice(0, 20);
+      // null when the client sent no/unknown role: an existing record
+      // keeps its role instead of being reset to the first master entry
+      const roleId = this.roles.some(r => r.id === msg.roleId) ? msg.roleId : null;
+      const clientId = typeof msg.clientId === 'string' && msg.clientId
+        ? msg.clientId.slice(0, 64) : null;
+      let player = clientId ? this.players.get(clientId) : null;
+      if (!player && !clientId) {
+        player = [...this.players.values()]
+          .find(p => p.team === team && p.name === name);
+      }
+      if (player) {
+        if (player.team !== team) {
+          player.team = team;
+          player.playerId = this.allocId(team, player.key);
+        }
+        player.name = name;
+        if (roleId) player.roleId = roleId;
+        player.online = true;
+        for (const [ws2, c2] of this.clients) {
+          if (ws2 !== ws && c2.role === 'player' && c2.key === player.key) c2.role = null;
+        }
+      } else {
+        const playerId = this.allocId(team);
+        const key = clientId || `${team}:${playerId}`;
+        player = {
+          key, playerId, name, team, roleId: roleId || this.roles[0].id,
+          hp: this.settings.hp,
+          status: 'alive', online: true, bleRx: false, bleTx: false,
+          parts: [0, 0, 0, 0], woundNext: 0,
+        };
+        this.players.set(key, player);
+      }
+      conn.role = 'player'; conn.key = player.key;
+      this.sendJoined(player);
+      this.broadcastState();
+      return;
+    }
+
+    if (conn.role === 'hq' && msg.type === 'settings') {
+      if (msg.friendlyFire !== undefined) this.friendlyFire = !!msg.friendlyFire;
+      const st = msg.settings || {};
+      const clamp = (v, lo, hi, dflt) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt;
+      };
+      if (st.hp !== undefined)
+        this.settings.hp = Math.round(clamp(st.hp, 1, 20, this.settings.hp));
+      if (st.timeLimitMin !== undefined)
+        this.settings.timeLimitMin = clamp(st.timeLimitMin, 0, 180, this.settings.timeLimitMin);
+      if (msg.roles !== undefined) {
+        this.roles = sanitizeRoles(msg.roles, this.roles);
+        this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames });
+      }
+      if (msg.teamNames !== undefined) {
+        this.teamNames = sanitizeTeamNames(msg.teamNames, this.teamNames);
+        this.broadcast({ type: 'teamNames', teamNames: this.teamNames });
+      }
+      if (msg.voiceSettings !== undefined) {
+        this.voiceSettings = sanitizeVoiceSettings(msg.voiceSettings, this.voiceSettings);
+        this.broadcast({ type: 'voiceSettings', voiceSettings: this.voiceSettings });
+        this.pregenerateEventVoices();
+      }
+      this.saveMaster();
+      this.broadcastState();
+      return;
+    }
+
+    if (conn.role === 'hq' && msg.type === 'start') {
+      this.pregenerateEventVoices();
+      this.healTokens.clear();
+      this.phase = 'playing'; this.winner = null; this.draw = false;
+      this.rules = { ...this.settings };
+      this.gameRoles = this.roles.map(r => ({ ...r }));
+      for (const p of this.players.values()) {
+        p.hp = this.rules.hp; p.status = 'alive'; this.resetParts(p);
+      }
+      clearTimeout(this.gameTimer);
+      this.endsAt = this.rules.timeLimitMin > 0
+        ? Date.now() + this.rules.timeLimitMin * 60000 : null;
+      if (this.endsAt) {
+        this.gameTimer = setTimeout(() => this.onTimeout(),
+          this.rules.timeLimitMin * 60000);
+      }
+      // v38: deviceId steps by 2 (RX=1,3,5... TX shooter=2,4,6...) so
+      // no player's RX id equals another player's TX shooter id.
+      // v37 used consecutive ids, so player2's RX id (2) collided with
+      // player1's shooter id (2) and enemy hits were suppressed as
+      // self-shots by the receiver / friendly bitmap.
+      const deviceIds = new Map([...this.players.values()]
+        .map((p, i) => [p.key, i * 2 + 1]));
+      for (const [ws2, c2] of this.clients) {
+        if (c2.role !== 'player') continue;
+        const me = this.players.get(c2.key);
+        if (!me) continue;
+        const role = this.roleOf(me, true);
+        const friendly = this.friendlyFire
+          ? [deviceIds.get(me.key) + 1]
+          : [...this.players.values()]
+              .filter(p => p.team === me.team)
+              .map(p => deviceIds.get(p.key) + 1);
+        this.send(ws2, {
+          type: 'start', playerId: me.playerId, deviceId: deviceIds.get(me.key),
+          team: me.team === 'B' ? 1 : 0, friendly,
+          friendlyFire: this.friendlyFire,
+          attack: role.attack, power: Math.round(Math.log2(role.attack)), hp: this.rules.hp,
+          roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
+          selfHeal: !!role.selfHeal,
+          endsAt: this.endsAt, serverNow: Date.now(),
+        });
+      }
+      this.broadcastState();
+      return;
+    }
+
+    if (conn.role === 'hq' && msg.type === 'end') {
+      this.endGame(null, false);
+      return;
+    }
+
+    // v35: "next game" after end - keep participants, everyone back
+    // to alive with initial HP, phase back to lobby (waiting)
+    if (conn.role === 'hq' && msg.type === 'reset') {
+      this.healTokens.clear();
+      this.phase = 'lobby'; this.winner = null; this.draw = false;
+      this.endsAt = null;
+      clearTimeout(this.gameTimer);
+      for (const p of this.players.values()) {
+        p.hp = this.settings.hp; p.status = 'alive'; this.resetParts(p);
+      }
+      this.broadcast({ type: 'reset' });
+      this.broadcastState();
+      return;
+    }
+
+    // v36: HQ forced voice - relay text to target players for TTS
+    // canonical targets: 'all' | 'A' | 'B' | 'key:<playerKey>'.
+    // Defensive normalization so a client sending 'team:A' (or a
+    // lowercase variant) still reaches that team instead of nobody.
+    if (conn.role === 'hq' && msg.type === 'voice') {
+      const text = String(msg.text || '').trim().slice(0, 100);
+      if (!text) return;
+      let target = String(msg.target || 'all').trim();
+      if (target.startsWith('team:')) target = target.slice(5);
+      if (target === 'a' || target === 'b') target = target.toUpperCase();
+      if (target.toLowerCase() === 'all') target = 'all';
+      // generate once here; targets play the mp3 (fallback: local TTS)
+      const bytes = await this.synthesize(text, this.voiceSettings.voice,
+        this.voiceSettings.rate);
+      const audio = bytes ? GameRoom.bytesToBase64(bytes) : null;
+      let count = 0;
+      for (const [ws2, c2] of this.clients) {
+        if (c2.role !== 'player') continue;
+        const me = this.players.get(c2.key);
+        if (!me) continue;
+        const hit = target === 'all' || target === me.team ||
+          (target.startsWith('key:') && target.slice(4) === me.key);
+        if (hit) { this.send(ws2, { type: 'voice', text, audio }); count++; }
+      }
+      this.send(ws, { type: 'voiceSent', count, target });
+      return;
+    }
+
+    if (conn.role === 'hq' && msg.type === 'admin') {
+      const p = this.players.get(String(msg.id || ''));
+      if (!p) return;
+      if (msg.action === 'team') {
+        const team = msg.team === 'B' ? 'B' : 'A';
+        if (p.team !== team) {
+          p.team = team;
+          p.playerId = this.allocId(team, p.key);
+          this.sendJoined(p);
+        }
+      } else if (msg.action === 'role') {
+        if (this.roles.some(r => r.id === msg.roleId)) p.roleId = msg.roleId;
+      } else if (msg.action === 'hp') {
+        p.hp = Math.max(0, Math.min(99, Math.floor(Number(msg.hp) || 0)));
+      } else if (msg.action === 'status') {
+        const st = ['alive', 'injured', 'retired'].includes(msg.status) ? msg.status : null;
+        if (!st) return;
+        const prev = p.status;
+        this.clearHealTokens(p.key); // v49: stale QR must not heal a new injury
+        if (st === 'injured' && prev === 'alive') {
+          // HQ injure costs 1 HP, same as being hit: at hp<=0 the
+          // player retires instead of becoming injured
+          if (p.hp <= 0) {
+            p.status = 'retired';
+            this.notifyPlayer(p, { type: 'retired', hp: p.hp, parts: this.partsOf(p) });
+          } else {
+            p.hp = Math.max(0, p.hp - 1);
+            this.injureParts(p, 1);
+            p.status = 'injured';
+            this.notifyPlayer(p, { type: 'injured', hp: p.hp, parts: this.partsOf(p) });
+          }
+        } else if (st === 'alive' && prev !== 'alive') {
+          p.status = st;
+          if (prev === 'retired' && p.hp <= 0) { p.hp = this.rules.hp; this.resetParts(p); }
+          else this.healParts(p);
+          this.notifyPlayer(p, { type: 'revive', hp: p.hp, parts: this.partsOf(p) });
+        } else if (st === 'retired' && prev !== 'retired') {
+          p.status = st;
+          this.notifyPlayer(p, { type: 'retired', hp: p.hp, parts: this.partsOf(p) });
+        } else {
+          p.status = st; // same-status no-op / retired -> injured manual move
+        }
+      } else if (msg.action === 'remove') {
+        this.notifyPlayer(p, { type: 'removed' });
+        const pws = this.connOf(p.key);
+        if (pws) { const c = this.clients.get(pws); if (c) { c.role = null; c.key = null; } }
+        this.clearHealTokens(p.key);
+        this.players.delete(p.key);
+      } else {
+        return;
+      }
+      this.broadcastState();
+      // Only a status change (retire / injure-that-retires) can wipe a
+      // team. HQ corrections (team/role/hp) and record removal must
+      // never end the game by themselves; HQ ends it manually.
+      if (msg.action === 'status') this.checkWipe();
+      return;
+    }
+
+    if (conn.role !== 'player') return;
+    const me = this.players.get(conn.key);
+    if (!me) return;
+
+    // v35: player leaves the game voluntarily; record is removed,
+    // device connection on the client stays as-is
+    if (msg.type === 'leave') {
+      this.clearHealTokens(me.key);
+      this.players.delete(me.key);
+      conn.role = null; conn.key = null;
+      this.broadcastState();
+      // No checkWipe here: a player leaving (or a stale record being
+      // cleaned up) must not end the game; HQ ends it manually.
+      return;
+    }
+
+    if (msg.type === 'ble') {
+      me.bleRx = !!msg.rx; me.bleTx = !!msg.tx;
+      this.broadcastState();
+      return;
+    }
+
+    // v49: injured player requests a one-time QR heal token to show
+    // on their own screen. Only the injured player themselves, only
+    // while playing.
+    if (msg.type === 'healToken') {
+      if (this.phase !== 'playing' || me.status !== 'injured') return;
+      const { token, exp } = this.issueHealToken(me);
+      this.send(ws, { type: 'healToken', token, exp, serverNow: Date.now() });
+      return;
+    }
+
+    // medic recovery: a living medic-role teammate can revive an
+    // injured player, but only by scanning the one-time QR token
+    // shown on the injured player's screen (proximity proof, v49).
+    // Self-recovery only when the medic's own role has selfHeal
+    // enabled (and the medic is the injured one); no QR needed there.
+    if (msg.type === 'medicRevive' && this.phase === 'playing') {
+      const myRole = this.roleOf(me, true);
+      const target = this.players.get(String(msg.target || ''));
+      const fail = (reason) => this.send(ws,
+        { type: 'medicReviveResult', ok: false, reason });
+      if (!myRole.medic || !target) { fail('not-medic'); return; }
+      if (target.key === me.key) {
+        if (!myRole.selfHeal || me.status !== 'injured') { fail('not-allowed'); return; }
+      } else {
+        if (me.status !== 'alive') { fail('not-alive'); return; }
+        if (target.team !== me.team || target.status !== 'injured') { fail('not-injured'); return; }
+        const rec = this.healTokens.get(String(msg.token || ''));
+        if (!rec) { fail('bad-token'); return; }
+        if (rec.used) { fail('used-token'); return; }
+        if (rec.exp <= Date.now()) { this.healTokens.delete(String(msg.token)); fail('expired-token'); return; }
+        if (rec.key !== target.key) { fail('wrong-player'); return; }
+        rec.used = true; // single-use: consumed even before revive
+      }
+      target.status = 'alive';
+      this.healParts(target);
+      this.clearHealTokens(target.key);
+      this.notifyPlayer(target, { type: 'revive', hp: target.hp, by: me.name, parts: this.partsOf(target) });
+      this.send(ws, { type: 'medicReviveResult', ok: true });
+      this.broadcastState();
+      return;
+    }
+
+    if (msg.type === 'hit' && this.phase === 'playing' && me.status === 'alive') {
+      this.clearHealTokens(me.key); // v49
+      // one hit = injured (own shots and further hits become invalid via
+      // the device disable command). HP counts remaining medic recoveries.
+      // v51: HP drops by the hit's damage (device reports 1/2/4), and
+      // that many body parts are injured at once, in order. Damage
+      // beyond remaining HP is capped at HP (hp 0 = one more hit
+      // retires, same as before).
+      if (me.hp <= 0) {
+        me.status = 'retired';
+        this.send(ws, { type: 'retired', hp: me.hp, parts: this.partsOf(me) });
+      } else {
+        const dmgRaw = Math.floor(Number(msg.damage));
+        const dmg = Number.isFinite(dmgRaw) && dmgRaw > 0 ? Math.min(dmgRaw, 4) : 1;
+        const applied = Math.min(dmg, me.hp);
+        me.hp = Math.max(0, me.hp - applied);
+        this.injureParts(me, applied);
+        me.status = 'injured';
+        this.send(ws, { type: 'injured', hp: me.hp, parts: this.partsOf(me) });
+      }
+      this.broadcastState();
+      this.checkWipe();
+    }
+  }
+
+  endGame(winner, draw) {
+    this.healTokens.clear();
+    this.phase = 'ended';
+    this.winner = winner;
+    this.draw = !!draw;
+    this.endsAt = null;
+    clearTimeout(this.gameTimer);
+    this.broadcast({ type: 'end', winner, draw: this.draw });
+    this.broadcastState();
+  }
+
+  onTimeout() {
+    if (this.phase !== 'playing') return;
+    // injured players can still return, so they count as standing
+    const standing = t => [...this.players.values()]
+      .filter(p => p.team === t && p.status !== 'retired').length;
+    const a = standing('A'), b = standing('B');
+    if (a === b) this.endGame(null, true);
+    else this.endGame(a > b ? 'A' : 'B', false);
+  }
+
+  checkWipe() {
+    if (this.phase !== 'playing') return;
+    const teams = ['A', 'B'].map(t => {
+      const ps = [...this.players.values()].filter(p => p.team === t);
+      return {
+        team: t, total: ps.length,
+        standing: ps.filter(p => p.status !== 'retired').length,
+        online: ps.filter(p => p.online).length,
+      };
+    });
+    // Single-team / solo tests never end by wipe: both teams must
+    // have at least one participant.
+    if (teams.some(t => t.total === 0)) return;
+    // Safety: only judge a wipe while both teams have at least one
+    // online participant. Otherwise a stale offline record on the
+    // other team counts as "survivors" and one HQ retire action ends
+    // a test game. Disconnected players still count as participants
+    // for total/standing (they may reconnect); HQ can remove a stale
+    // record or end the game manually.
+    if (teams.some(t => t.online === 0)) return;
+    const wiped = teams.filter(t => t.standing === 0);
+    const standing = teams.filter(t => t.standing > 0);
+    if (wiped.length === 1 && standing.length === 1) {
+      this.endGame(standing[0].team, false);
+    } else if (wiped.length === 2) {
+      this.endGame(null, true);
+    }
+  }
+
+  onClose(ws) {
+    const conn = this.clients.get(ws);
+    this.clients.delete(ws);
+    if (conn && conn.role === 'player') {
+      const p = this.players.get(conn.key);
+      if (p) {
+        p.online = false; p.bleRx = false; p.bleTx = false;
+        this.broadcastState();
+      }
+    }
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/ws' || url.pathname === '/') {
+      const id = env.GAME.idFromName('main');
+      return env.GAME.get(id).fetch(request);
+    }
+    return new Response('not found', { status: 404 });
+  },
+};

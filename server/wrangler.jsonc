@@ -1,0 +1,16 @@
+{
+  // ODi game server. Deployed by Workers Builds from this folder
+  // (root directory: server). Secrets (GOOGLE_TTS_API_KEY, HQ_PASS)
+  // live in the Cloudflare dashboard, never in this repository.
+  "name": "odi-server",
+  "main": "src/index.js",
+  "compatibility_date": "2025-01-01",
+  "durable_objects": {
+    "bindings": [
+      { "name": "GAME", "class_name": "GameRoom" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["GameRoom"] }
+  ]
+}
