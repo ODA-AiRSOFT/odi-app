@@ -2,6 +2,7 @@
   // ODi game server. Deployed by Workers Builds from this folder
   // (root directory: server). Secrets (GOOGLE_TTS_API_KEY, HQ_PASS)
   // live in the Cloudflare dashboard, never in this repository.
+  // Workers Builds connected 2026-12-17; pushes to server/ auto-deploy.
   "name": "odi-server",
   "main": "src/index.js",
   "compatibility_date": "2025-01-01",
