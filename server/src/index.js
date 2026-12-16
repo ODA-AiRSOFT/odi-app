@@ -779,20 +779,27 @@ export class GameRoom {
     // enabled (and the medic is the injured one); no QR needed there.
     if (msg.type === 'medicRevive' && this.phase === 'playing') {
       const myRole = this.roleOf(me, true);
-      const target = this.players.get(String(msg.target || ''));
       const fail = (reason) => this.send(ws,
         { type: 'medicReviveResult', ok: false, reason });
-      if (!myRole.medic || !target) { fail('not-medic'); return; }
-      if (target.key === me.key) {
+      if (!myRole.medic) { fail('not-medic'); return; }
+      let target = null;
+      if (msg.target && String(msg.target) === me.key) {
+        // self-recovery (role option); no QR needed
         if (!myRole.selfHeal || me.status !== 'injured') { fail('not-allowed'); return; }
+        target = me;
       } else {
+        // v56: target comes from the QR token issuer, not the client.
+        // A legacy explicit target must still match the token issuer.
         if (me.status !== 'alive') { fail('not-alive'); return; }
-        if (target.team !== me.team || target.status !== 'injured') { fail('not-injured'); return; }
         const rec = this.healTokens.get(String(msg.token || ''));
         if (!rec) { fail('bad-token'); return; }
         if (rec.used) { fail('used-token'); return; }
         if (rec.exp <= Date.now()) { this.healTokens.delete(String(msg.token)); fail('expired-token'); return; }
-        if (rec.key !== target.key) { fail('wrong-player'); return; }
+        target = this.players.get(rec.key);
+        if (!target) { fail('bad-token'); return; }
+        if (msg.target && String(msg.target) !== target.key) { fail('wrong-player'); return; }
+        if (target.key === me.key) { fail('not-allowed'); return; }
+        if (target.team !== me.team || target.status !== 'injured') { fail('not-injured'); return; }
         rec.used = true; // single-use: consumed even before revive
       }
       target.status = 'alive';
