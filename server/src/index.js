@@ -158,6 +158,7 @@ export class GameRoom {
     this.winner = null;
     this.friendlyFire = false; // HQ setting, default: friendly fire OFF
     this.gameMode = 'bt'; // v59 HQ switch: 'bt' | 'nobt' (voice only)
+    this.roomOpen = true; // v67 HQ switch: closed = reject NEW joins only
     // game-common settings (HQ-editable; applied from the next game start)
     // hp = number of times a player can be recovered by a medic
     this.settings = { hp: 4, timeLimitMin: 0, healGraceMin: 0 }; // healGraceMin 0 = disabled
@@ -191,6 +192,7 @@ export class GameRoom {
           this.friendlyFire = !!saved.friendlyFire;
         if (saved.gameMode === 'nobt' || saved.gameMode === 'bt')
           this.gameMode = saved.gameMode;
+        if (saved.roomOpen !== undefined) this.roomOpen = saved.roomOpen !== false;
         if (saved.teamNames)
           this.teamNames = sanitizeTeamNames(saved.teamNames, this.teamNames);
         if (saved.voiceSettings)
@@ -222,7 +224,7 @@ export class GameRoom {
   masterData() {
     return {
       roles: this.roles, settings: this.settings,
-      friendlyFire: this.friendlyFire, gameMode: this.gameMode, teamNames: this.teamNames,
+      friendlyFire: this.friendlyFire, gameMode: this.gameMode, roomOpen: this.roomOpen, teamNames: this.teamNames,
       voiceSettings: this.voiceSettings,
       rolesV23Migrated: this.rolesV23Migrated,
     };
@@ -425,7 +427,7 @@ export class GameRoom {
     server.addEventListener('error', drop);
     // role master is public so the join screen can offer role selection
     // before joining (player state itself stays behind join/auth)
-    this.send(server, { type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode });
+    this.send(server, { type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode, roomOpen: this.roomOpen });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -444,6 +446,7 @@ export class GameRoom {
       winner: this.winner,
       friendlyFire: this.friendlyFire,
       gameMode: this.gameMode,
+      roomOpen: this.roomOpen,
       settings: this.settings,
       rules: this.rules,
       roles: this.roles,
@@ -586,6 +589,13 @@ export class GameRoom {
         for (const [ws2, c2] of this.clients) {
           if (ws2 !== ws && c2.role === 'player' && c2.key === player.key) c2.role = null;
         }
+      } else if (!this.roomOpen) {
+        // v67: waiting room closed by HQ. Existing records (same
+        // clientId, handled above) still reconnect; only brand-new
+        // joins are rejected, and no record is created for them.
+        conn.role = null; conn.key = null;
+        this.send(ws, { type: 'joinRejected', reason: 'closed', roomOpen: false });
+        return;
       } else {
         const playerId = this.allocId(team);
         const key = clientId || `${team}:${playerId}`;
@@ -605,6 +615,10 @@ export class GameRoom {
 
     if (conn.role === 'hq' && msg.type === 'settings') {
       if (msg.friendlyFire !== undefined) this.friendlyFire = !!msg.friendlyFire;
+      if (msg.roomOpen !== undefined) {
+        this.roomOpen = msg.roomOpen !== false;
+        this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode, roomOpen: this.roomOpen });
+      }
       if (msg.gameMode === 'bt' || msg.gameMode === 'nobt') {
         this.gameMode = msg.gameMode;
         this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode });
@@ -790,6 +804,13 @@ export class GameRoom {
             this.startHealGrace(p);
             this.notifyPlayer(p, { type: 'injured', hp: p.hp, parts: this.partsOf(p), healDeadline: p.healDeadline || null });
           }
+        } else if (st === 'injured') {
+          // v67: every other route into injured (retired -> injured,
+          // injured -> injured) also starts the treatment-grace timer
+          // and notifies with the deadline, same as a fresh hit.
+          p.status = 'injured';
+          this.startHealGrace(p);
+          this.notifyPlayer(p, { type: 'injured', hp: p.hp, parts: this.partsOf(p), healDeadline: p.healDeadline || null });
         } else if (st === 'alive' && prev !== 'alive') {
           p.status = st; this.clearHealGrace(p);
           if (prev === 'retired' && p.hp <= 0) { p.hp = this.rules.hp; this.resetParts(p); }
