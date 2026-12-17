@@ -157,6 +157,7 @@ export class GameRoom {
     this.phase = 'lobby'; // lobby | playing | ended
     this.winner = null;
     this.friendlyFire = false; // HQ setting, default: friendly fire OFF
+    this.gameMode = 'bt'; // v59 HQ switch: 'bt' | 'nobt' (voice only)
     // game-common settings (HQ-editable; applied from the next game start)
     // hp = number of times a player can be recovered by a medic
     this.settings = { hp: 4, timeLimitMin: 0 };
@@ -184,6 +185,8 @@ export class GameRoom {
         }
         if (saved.friendlyFire !== undefined)
           this.friendlyFire = !!saved.friendlyFire;
+        if (saved.gameMode === 'nobt' || saved.gameMode === 'bt')
+          this.gameMode = saved.gameMode;
         if (saved.teamNames)
           this.teamNames = sanitizeTeamNames(saved.teamNames, this.teamNames);
         if (saved.voiceSettings)
@@ -215,7 +218,7 @@ export class GameRoom {
   masterData() {
     return {
       roles: this.roles, settings: this.settings,
-      friendlyFire: this.friendlyFire, teamNames: this.teamNames,
+      friendlyFire: this.friendlyFire, gameMode: this.gameMode, teamNames: this.teamNames,
       voiceSettings: this.voiceSettings,
       rolesV23Migrated: this.rolesV23Migrated,
     };
@@ -387,7 +390,7 @@ export class GameRoom {
     server.addEventListener('error', drop);
     // role master is public so the join screen can offer role selection
     // before joining (player state itself stays behind join/auth)
-    this.send(server, { type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings });
+    this.send(server, { type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -405,6 +408,7 @@ export class GameRoom {
       phase: this.phase,
       winner: this.winner,
       friendlyFire: this.friendlyFire,
+      gameMode: this.gameMode,
       settings: this.settings,
       rules: this.rules,
       roles: this.roles,
@@ -419,7 +423,7 @@ export class GameRoom {
           key: p.key, playerId: p.playerId, name: p.name, team: p.team,
           hp: p.hp, status: p.status, alive: p.status === 'alive',
           parts: this.partsOf(p),
-          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx, mode: p.mode || 'normal',
+          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
           selfHeal: !!role.selfHeal,
         };
@@ -524,14 +528,13 @@ export class GameRoom {
       const roleId = this.roles.some(r => r.id === msg.roleId) ? msg.roleId : null;
       const clientId = typeof msg.clientId === 'string' && msg.clientId
         ? msg.clientId.slice(0, 64) : null;
-      const mode = msg.mode === 'backup' ? 'backup' : 'normal';
       let player = clientId ? this.players.get(clientId) : null;
       if (!player && !clientId) {
         player = [...this.players.values()]
           .find(p => p.team === team && p.name === name);
       }
       if (player) {
-        // v58: during a game, team / role / mode changes are rejected
+        // v58: during a game, team / role changes are rejected
         // server-side (the disabled button alone left a loophole:
         // leave + rejoin restored full HP). Name/online still update
         // so reload-rejoin keeps working with the same record.
@@ -541,7 +544,6 @@ export class GameRoom {
             player.playerId = this.allocId(team, player.key);
           }
           if (roleId) player.roleId = roleId;
-          player.mode = mode;
         }
         player.name = name;
         player.online = true;
@@ -552,7 +554,7 @@ export class GameRoom {
         const playerId = this.allocId(team);
         const key = clientId || `${team}:${playerId}`;
         player = {
-          key, playerId, name, team, mode, roleId: roleId || this.roles[0].id,
+          key, playerId, name, team, roleId: roleId || this.roles[0].id,
           hp: this.settings.hp,
           status: 'alive', online: true, bleRx: false, bleTx: false,
           parts: [0, 0, 0, 0], woundNext: 0,
@@ -567,6 +569,10 @@ export class GameRoom {
 
     if (conn.role === 'hq' && msg.type === 'settings') {
       if (msg.friendlyFire !== undefined) this.friendlyFire = !!msg.friendlyFire;
+      if (msg.gameMode === 'bt' || msg.gameMode === 'nobt') {
+        this.gameMode = msg.gameMode;
+        this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode });
+      }
       const st = msg.settings || {};
       const clamp = (v, lo, hi, dflt) => {
         const n = Number(v);
@@ -600,8 +606,10 @@ export class GameRoom {
       this.phase = 'playing'; this.winner = null; this.draw = false;
       this.rules = { ...this.settings };
       this.gameRoles = this.roles.map(r => ({ ...r }));
-      for (const p of this.players.values()) {
-        p.hp = this.rules.hp; p.status = 'alive'; this.resetParts(p);
+      if (this.gameMode !== 'nobt') {
+        for (const p of this.players.values()) {
+          p.hp = this.rules.hp; p.status = 'alive'; this.resetParts(p);
+        }
       }
       clearTimeout(this.gameTimer);
       this.endsAt = this.rules.timeLimitMin > 0
@@ -609,6 +617,16 @@ export class GameRoom {
       if (this.endsAt) {
         this.gameTimer = setTimeout(() => this.onTimeout(),
           this.rules.timeLimitMin * 60000);
+      }
+      if (this.gameMode === 'nobt') {
+        // v59 Bluetoothなし: announcement only, no HP/status management
+        for (const [ws2, c2] of this.clients) {
+          if (c2.role !== 'player') continue;
+          this.send(ws2, { type: 'start', gameMode: 'nobt',
+            endsAt: this.endsAt, serverNow: Date.now() });
+        }
+        this.broadcastState();
+        return;
       }
       // v38: deviceId steps by 2 (RX=1,3,5... TX shooter=2,4,6...) so
       // no player's RX id equals another player's TX shooter id.
@@ -628,7 +646,7 @@ export class GameRoom {
               .filter(p => p.team === me.team)
               .map(p => deviceIds.get(p.key) + 1);
         this.send(ws2, {
-          type: 'start', playerId: me.playerId, deviceId: deviceIds.get(me.key),
+          type: 'start', gameMode: this.gameMode, playerId: me.playerId, deviceId: deviceIds.get(me.key),
           team: me.team === 'B' ? 1 : 0, friendly,
           friendlyFire: this.friendlyFire,
           attack: role.attack, power: Math.round(Math.log2(role.attack)), hp: this.rules.hp,
@@ -690,6 +708,7 @@ export class GameRoom {
     }
 
     if (conn.role === 'hq' && msg.type === 'admin') {
+      if (this.gameMode === 'nobt' && (msg.action === 'hp' || msg.action === 'status')) return;
       const p = this.players.get(String(msg.id || ''));
       if (!p) return;
       if (msg.action === 'team') {
@@ -770,18 +789,6 @@ export class GameRoom {
       return;
     }
 
-    // v58 backup mode: no Bluetooth, so the player reports their own
-    // device reaction; one reaction = retired (no HP management).
-    if (msg.type === 'backupRetire') {
-      if (this.phase === 'playing' && me.mode === 'backup' && me.status === 'alive') {
-        me.status = 'retired';
-        this.send(ws, { type: 'retired', hp: me.hp, parts: this.partsOf(me) });
-        this.broadcastState();
-        this.checkWipe();
-      }
-      return;
-    }
-
     if (msg.type === 'ble') {
       me.bleRx = !!msg.rx; me.bleTx = !!msg.tx;
       this.broadcastState();
@@ -792,7 +799,7 @@ export class GameRoom {
     // on their own screen. Only the injured player themselves, only
     // while playing.
     if (msg.type === 'healToken') {
-      if (this.phase !== 'playing' || me.status !== 'injured') return;
+      if (this.gameMode === 'nobt' || this.phase !== 'playing' || me.status !== 'injured') return;
       const { token, exp } = this.issueHealToken(me);
       this.send(ws, { type: 'healToken', token, exp, serverNow: Date.now() });
       return;
@@ -803,7 +810,7 @@ export class GameRoom {
     // shown on the injured player's screen (proximity proof, v49).
     // Self-recovery only when the medic's own role has selfHeal
     // enabled (and the medic is the injured one); no QR needed there.
-    if (msg.type === 'medicRevive' && this.phase === 'playing') {
+    if (msg.type === 'medicRevive' && this.gameMode !== 'nobt' && this.phase === 'playing') {
       const myRole = this.roleOf(me, true);
       const fail = (reason) => this.send(ws,
         { type: 'medicReviveResult', ok: false, reason });
@@ -837,7 +844,7 @@ export class GameRoom {
       return;
     }
 
-    if (msg.type === 'hit' && this.phase === 'playing' && me.status === 'alive') {
+    if (msg.type === 'hit' && this.gameMode !== 'nobt' && this.phase === 'playing' && me.status === 'alive') {
       this.clearHealTokens(me.key); // v49
       // one hit = injured (own shots and further hits become invalid via
       // the device disable command). HP counts remaining medic recoveries.
@@ -863,6 +870,7 @@ export class GameRoom {
   }
 
   endGame(winner, draw) {
+    if (this.gameMode === 'nobt') { winner = null; draw = false; }
     this.healTokens.clear();
     this.phase = 'ended';
     this.winner = winner;
@@ -884,7 +892,7 @@ export class GameRoom {
   }
 
   checkWipe() {
-    if (this.phase !== 'playing') return;
+    if (this.gameMode === 'nobt' || this.phase !== 'playing') return;
     const teams = ['A', 'B'].map(t => {
       const ps = [...this.players.values()].filter(p => p.team === t);
       return {
