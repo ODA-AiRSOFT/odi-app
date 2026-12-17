@@ -160,7 +160,7 @@ export class GameRoom {
     this.gameMode = 'bt'; // v59 HQ switch: 'bt' | 'nobt' (voice only)
     // game-common settings (HQ-editable; applied from the next game start)
     // hp = number of times a player can be recovered by a medic
-    this.settings = { hp: 4, timeLimitMin: 0 };
+    this.settings = { hp: 4, timeLimitMin: 0, healGraceMin: 0 }; // healGraceMin 0 = disabled
     this.rules = { ...this.settings }; // snapshot in effect for current game
     this.roles = DEFAULT_ROLES.map(r => ({ ...r })); // role master (HQ-editable)
     this.teamNames = { A: 'A', B: 'B' }; // display names (HQ-editable)
@@ -171,6 +171,8 @@ export class GameRoom {
     this.draw = false;
     this.gameTimer = null;
     this.healTokens = new Map(); // v49: one-time QR heal tokens
+    this.healTimers = new Map(); // v66: key -> treatment-grace timer
+    this.shooterMap = new Map(); // v66: shooterId (team bit incl.) -> player key
     // restore persisted master data before serving any request; seed
     // defaults into storage only when nothing has been saved yet
     this.loaded = state.blockConcurrencyWhile(async () => {
@@ -181,6 +183,8 @@ export class GameRoom {
           if (Number.isFinite(saved.settings.hp)) this.settings.hp = saved.settings.hp;
           if (Number.isFinite(saved.settings.timeLimitMin))
             this.settings.timeLimitMin = saved.settings.timeLimitMin;
+          if (Number.isFinite(saved.settings.healGraceMin))
+            this.settings.healGraceMin = saved.settings.healGraceMin;
           this.rules = { ...this.settings };
         }
         if (saved.friendlyFire !== undefined)
@@ -356,6 +360,37 @@ export class GameRoom {
   }
   partsOf(p) { this.ensureParts(p); return [...p.parts]; }
 
+  // v66 treatment grace: an injured player who is not healed within
+  // rules.healGraceMin minutes retires regardless of remaining HP.
+  // Server is the source of truth (timer here, deadline broadcast).
+  clearHealGrace(p) {
+    const t = this.healTimers.get(p.key);
+    if (t) { clearTimeout(t); this.healTimers.delete(p.key); }
+    p.healDeadline = null;
+  }
+  startHealGrace(p) {
+    this.clearHealGrace(p);
+    const min = Number(this.rules.healGraceMin) || 0;
+    if (min <= 0 || this.phase !== 'playing' || p.status !== 'injured') return;
+    p.healDeadline = Date.now() + min * 60000;
+    const timer = setTimeout(() => {
+      this.healTimers.delete(p.key);
+      if (this.phase !== 'playing' || p.status !== 'injured') return;
+      p.status = 'retired'; p.healDeadline = null;
+      this.clearHealTokens(p.key);
+      this.notifyPlayer(p, { type: 'retired', hp: p.hp,
+        parts: this.partsOf(p), reason: 'heal-grace' });
+      this.broadcastState();
+      this.checkWipe();
+    }, min * 60000);
+    this.healTimers.set(p.key, timer);
+  }
+  clearAllHealGrace() {
+    for (const t of this.healTimers.values()) clearTimeout(t);
+    this.healTimers.clear();
+    for (const p of this.players.values()) p.healDeadline = null;
+  }
+
   // v49: QR proximity heal tokens. An injured player requests a
   // one-time token; a medic must physically scan the QR shown on the
   // injured player's screen. Tokens expire in 45s and are single-use.
@@ -422,6 +457,7 @@ export class GameRoom {
         return {
           key: p.key, playerId: p.playerId, name: p.name, team: p.team,
           hp: p.hp, status: p.status, alive: p.status === 'alive',
+          healDeadline: p.healDeadline || null,
           parts: this.partsOf(p),
           online: p.online, bleRx: p.bleRx, bleTx: p.bleTx,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
@@ -582,6 +618,8 @@ export class GameRoom {
         this.settings.hp = Math.round(clamp(st.hp, 1, 20, this.settings.hp));
       if (st.timeLimitMin !== undefined)
         this.settings.timeLimitMin = clamp(st.timeLimitMin, 0, 180, this.settings.timeLimitMin);
+      if (st.healGraceMin !== undefined)
+        this.settings.healGraceMin = clamp(st.healGraceMin, 0, 180, this.settings.healGraceMin || 0);
       if (msg.roles !== undefined) {
         this.roles = sanitizeRoles(msg.roles, this.roles);
         this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames });
@@ -603,6 +641,8 @@ export class GameRoom {
     if (conn.role === 'hq' && msg.type === 'start') {
       this.pregenerateEventVoices();
       this.healTokens.clear();
+      this.clearAllHealGrace();
+      this.shooterMap.clear();
       this.phase = 'playing'; this.winner = null; this.draw = false;
       this.rules = { ...this.settings };
       this.gameRoles = this.roles.map(r => ({ ...r }));
@@ -635,19 +675,27 @@ export class GameRoom {
       // self-shots by the receiver / friendly bitmap.
       const deviceIds = new Map([...this.players.values()]
         .map((p, i) => [p.key, i * 2 + 1]));
+      // v66: shooter id includes the team bit (deviceId+1, +128 for
+      // team B), matching the TX PLAYER encoding on the client.
+      // Previously TX was encoded team=0, so team B shots looked like
+      // team-0 shooters and team A receivers suppressed them.
+      const shooterIdOf = p => deviceIds.get(p.key) + 1 + (p.team === 'B' ? 128 : 0);
+      this.shooterMap = new Map([...this.players.values()]
+        .map(p => [shooterIdOf(p), p.key]));
+      const allShooters = [...this.shooterMap.keys()];
       for (const [ws2, c2] of this.clients) {
         if (c2.role !== 'player') continue;
         const me = this.players.get(c2.key);
         if (!me) continue;
         const role = this.roleOf(me, true);
         const friendly = this.friendlyFire
-          ? [deviceIds.get(me.key) + 1]
+          ? [shooterIdOf(me)]
           : [...this.players.values()]
               .filter(p => p.team === me.team)
-              .map(p => deviceIds.get(p.key) + 1);
+              .map(p => shooterIdOf(p));
         this.send(ws2, {
           type: 'start', gameMode: this.gameMode, playerId: me.playerId, deviceId: deviceIds.get(me.key),
-          team: me.team === 'B' ? 1 : 0, friendly,
+          team: me.team === 'B' ? 1 : 0, friendly, allShooters,
           friendlyFire: this.friendlyFire,
           attack: role.attack, power: Math.round(Math.log2(role.attack)), hp: this.rules.hp,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
@@ -668,6 +716,8 @@ export class GameRoom {
     // to alive with initial HP, phase back to lobby (waiting)
     if (conn.role === 'hq' && msg.type === 'reset') {
       this.healTokens.clear();
+      this.clearAllHealGrace();
+      this.shooterMap.clear();
       this.phase = 'lobby'; this.winner = null; this.draw = false;
       this.endsAt = null;
       clearTimeout(this.gameTimer);
@@ -731,21 +781,22 @@ export class GameRoom {
           // HQ injure costs 1 HP, same as being hit: at hp<=0 the
           // player retires instead of becoming injured
           if (p.hp <= 0) {
-            p.status = 'retired';
+            p.status = 'retired'; this.clearHealGrace(p);
             this.notifyPlayer(p, { type: 'retired', hp: p.hp, parts: this.partsOf(p) });
           } else {
             p.hp = Math.max(0, p.hp - 1);
             this.injureParts(p, 1);
             p.status = 'injured';
-            this.notifyPlayer(p, { type: 'injured', hp: p.hp, parts: this.partsOf(p) });
+            this.startHealGrace(p);
+            this.notifyPlayer(p, { type: 'injured', hp: p.hp, parts: this.partsOf(p), healDeadline: p.healDeadline || null });
           }
         } else if (st === 'alive' && prev !== 'alive') {
-          p.status = st;
+          p.status = st; this.clearHealGrace(p);
           if (prev === 'retired' && p.hp <= 0) { p.hp = this.rules.hp; this.resetParts(p); }
           else this.healParts(p);
           this.notifyPlayer(p, { type: 'revive', hp: p.hp, parts: this.partsOf(p) });
         } else if (st === 'retired' && prev !== 'retired') {
-          p.status = st;
+          p.status = st; this.clearHealGrace(p);
           this.notifyPlayer(p, { type: 'retired', hp: p.hp, parts: this.partsOf(p) });
         } else {
           p.status = st; // same-status no-op / retired -> injured manual move
@@ -755,6 +806,7 @@ export class GameRoom {
         const pws = this.connOf(p.key);
         if (pws) { const c = this.clients.get(pws); if (c) { c.role = null; c.key = null; } }
         this.clearHealTokens(p.key);
+        this.clearHealGrace(p);
         this.players.delete(p.key);
       } else {
         return;
@@ -781,6 +833,7 @@ export class GameRoom {
         return;
       }
       this.clearHealTokens(me.key);
+      this.clearHealGrace(me);
       this.players.delete(me.key);
       conn.role = null; conn.key = null;
       this.broadcastState();
@@ -836,6 +889,7 @@ export class GameRoom {
         rec.used = true; // single-use: consumed even before revive
       }
       target.status = 'alive';
+      this.clearHealGrace(target);
       this.healParts(target);
       this.clearHealTokens(target.key);
       this.notifyPlayer(target, { type: 'revive', hp: target.hp, by: me.name, parts: this.partsOf(target) });
@@ -845,6 +899,14 @@ export class GameRoom {
     }
 
     if (msg.type === 'hit' && this.gameMode !== 'nobt' && this.phase === 'playing' && me.status === 'alive') {
+      // v66 server-side backstop: a shot from an injured/retired
+      // shooter never counts, even if their transmitter still fired
+      // (IR OFF on the client is the first line, this is the second).
+      const shooterKey = this.shooterMap.get(Math.floor(Number(msg.shooter)));
+      if (shooterKey) {
+        const shooter = this.players.get(shooterKey);
+        if (shooter && shooter.status !== 'alive') return;
+      }
       this.clearHealTokens(me.key); // v49
       // one hit = injured (own shots and further hits become invalid via
       // the device disable command). HP counts remaining medic recoveries.
@@ -853,7 +915,7 @@ export class GameRoom {
       // beyond remaining HP is capped at HP (hp 0 = one more hit
       // retires, same as before).
       if (me.hp <= 0) {
-        me.status = 'retired';
+        me.status = 'retired'; this.clearHealGrace(me);
         this.send(ws, { type: 'retired', hp: me.hp, parts: this.partsOf(me) });
       } else {
         const dmgRaw = Math.floor(Number(msg.damage));
@@ -862,7 +924,8 @@ export class GameRoom {
         me.hp = Math.max(0, me.hp - applied);
         this.injureParts(me, applied);
         me.status = 'injured';
-        this.send(ws, { type: 'injured', hp: me.hp, parts: this.partsOf(me) });
+        this.startHealGrace(me);
+        this.send(ws, { type: 'injured', hp: me.hp, parts: this.partsOf(me), healDeadline: me.healDeadline || null });
       }
       this.broadcastState();
       this.checkWipe();
@@ -872,6 +935,7 @@ export class GameRoom {
   endGame(winner, draw) {
     if (this.gameMode === 'nobt') { winner = null; draw = false; }
     this.healTokens.clear();
+    this.clearAllHealGrace();
     this.phase = 'ended';
     this.winner = winner;
     this.draw = !!draw;
