@@ -419,7 +419,7 @@ export class GameRoom {
           key: p.key, playerId: p.playerId, name: p.name, team: p.team,
           hp: p.hp, status: p.status, alive: p.status === 'alive',
           parts: this.partsOf(p),
-          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx,
+          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx, mode: p.mode || 'normal',
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
           selfHeal: !!role.selfHeal,
         };
@@ -524,18 +524,26 @@ export class GameRoom {
       const roleId = this.roles.some(r => r.id === msg.roleId) ? msg.roleId : null;
       const clientId = typeof msg.clientId === 'string' && msg.clientId
         ? msg.clientId.slice(0, 64) : null;
+      const mode = msg.mode === 'backup' ? 'backup' : 'normal';
       let player = clientId ? this.players.get(clientId) : null;
       if (!player && !clientId) {
         player = [...this.players.values()]
           .find(p => p.team === team && p.name === name);
       }
       if (player) {
-        if (player.team !== team) {
-          player.team = team;
-          player.playerId = this.allocId(team, player.key);
+        // v58: during a game, team / role / mode changes are rejected
+        // server-side (the disabled button alone left a loophole:
+        // leave + rejoin restored full HP). Name/online still update
+        // so reload-rejoin keeps working with the same record.
+        if (this.phase !== 'playing') {
+          if (player.team !== team) {
+            player.team = team;
+            player.playerId = this.allocId(team, player.key);
+          }
+          if (roleId) player.roleId = roleId;
+          player.mode = mode;
         }
         player.name = name;
-        if (roleId) player.roleId = roleId;
         player.online = true;
         for (const [ws2, c2] of this.clients) {
           if (ws2 !== ws && c2.role === 'player' && c2.key === player.key) c2.role = null;
@@ -544,7 +552,7 @@ export class GameRoom {
         const playerId = this.allocId(team);
         const key = clientId || `${team}:${playerId}`;
         player = {
-          key, playerId, name, team, roleId: roleId || this.roles[0].id,
+          key, playerId, name, team, mode, roleId: roleId || this.roles[0].id,
           hp: this.settings.hp,
           status: 'alive', online: true, bleRx: false, bleTx: false,
           parts: [0, 0, 0, 0], woundNext: 0,
@@ -677,7 +685,7 @@ export class GameRoom {
           (target.startsWith('key:') && target.slice(4) === me.key);
         if (hit) { this.send(ws2, { type: 'voice', text, audio }); count++; }
       }
-      this.send(ws, { type: 'voiceSent', count, target });
+      this.send(ws, { type: 'voiceSent', count, target, audioOk: !!bytes });
       return;
     }
 
@@ -747,12 +755,30 @@ export class GameRoom {
     // v35: player leaves the game voluntarily; record is removed,
     // device connection on the client stays as-is
     if (msg.type === 'leave') {
+      // v58: no leaving mid-game (prevents full-HP rejoin loophole);
+      // HQ removal remains the only exit while playing.
+      if (this.phase === 'playing') {
+        this.send(ws, { type: 'leaveRejected', reason: 'playing' });
+        return;
+      }
       this.clearHealTokens(me.key);
       this.players.delete(me.key);
       conn.role = null; conn.key = null;
       this.broadcastState();
       // No checkWipe here: a player leaving (or a stale record being
       // cleaned up) must not end the game; HQ ends it manually.
+      return;
+    }
+
+    // v58 backup mode: no Bluetooth, so the player reports their own
+    // device reaction; one reaction = retired (no HP management).
+    if (msg.type === 'backupRetire') {
+      if (this.phase === 'playing' && me.mode === 'backup' && me.status === 'alive') {
+        me.status = 'retired';
+        this.send(ws, { type: 'retired', hp: me.hp, parts: this.partsOf(me) });
+        this.broadcastState();
+        this.checkWipe();
+      }
       return;
     }
 
