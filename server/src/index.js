@@ -155,6 +155,32 @@ function sanitizeRoles(input, fallback) {
   return roles.length ? roles : fallback;
 }
 
+
+// v72: manual LP texts, HQ-editable. Initial values embedded from
+// manual-text.json (manual room). Stored in master storage only after
+// HQ saves; until then GET /manual-text returns these defaults.
+// Extra sections (trouble/appendix) are merged into each OS array;
+// the LP matches by step id.
+const DEFAULT_MANUAL_TEXT = {"version": 1, "iphone": [{"id": "iphone-01", "title": "Bluefyを入れる", "body": "App Storeで**「Bluefy（ブルーファイ）」**を入れてください（無料）。", "note": "", "gif": "iphone-01-bluefy-install.gif"}, {"id": "iphone-02", "title": "ODiのページを開く", "body": "Bluefyでこのページを開いてください。\n**oda-airsoft.github.io/odi-app/**", "note": "", "gif": "iphone-02-open-odi.gif"}, {"id": "iphone-03", "title": "TOPの見方", "body": "オレンジ色のボタンを、上から順に押していきます。", "note": "", "gif": "top-overview.gif"}, {"id": "iphone-04", "title": "レシーバーをつなぐ", "body": "レシーバーの電源を入れて、**「デバイス接続」→「レシーバーを接続」**を押し、一覧から自分のレシーバーを選んでください。", "note": "", "gif": "iphone-04-connect-receiver.gif"}, {"id": "iphone-05", "title": "送信機をつなぐ", "body": "送信機の電源を入れて、**「送信機を接続」**を押し、一覧から自分の送信機を選んでください。", "note": "他人のスマホにつながっている機器は、一覧に出ません。", "gif": "iphone-05-connect-transmitter.gif"}, {"id": "iphone-06", "title": "名前をつける", "body": "**「デバイス名変更」**で、レシーバーと送信機の両方に自分の名前をつけてください。\n例：「たなか受」「たなか送」", "note": "名前は短くしてください。他人の名前が出ていたら、切断してつなぎ直してください。", "gif": "rename-devices.gif"}, {"id": "iphone-07", "title": "マイデバイス登録（最初だけ）", "body": "**家か、ほかの人から離れた場所で**やってください。レシーバーと送信機の両方で**「マイデバイス登録」**を押します。", "note": "登録後は、違う機器を選んでも自動で切断されます。機器を変える時は「マイデバイス解除」、その回だけ別機器を使う時は接続前に「一時的に別機器を許可」を押してください。", "gif": "mydevice-register.gif"}, {"id": "iphone-08", "title": "ユーザー設定", "body": "**「ユーザー設定」**でニックネーム・チーム・役割を選んで、**「保存してTOPに戻る」**を押してください。", "note": "", "gif": "user-settings.gif"}, {"id": "iphone-09", "title": "パスワード（出たら）", "body": "パスワード画面が出たら、本部から伝えられたパスワードを入れてください。次回からは保存されます。", "note": "", "gif": "password.gif"}, {"id": "iphone-10", "title": "待機部屋に入る", "body": "TOPで**「ゲームに参加」**を押して、開始を待ってください。", "note": "待機部屋が閉まっている間は、開くまで待ってください。", "gif": "waiting-room.gif"}, {"id": "iphone-11", "title": "横向きで待つ", "body": "スマホを横向きにして、**画面はつけっぱなし**で待ってください。", "note": "ロックすると接続が切れることがあります。他のアプリに切り替えないでください。", "gif": "iphone-11-landscape.gif"}, {"id": "iphone-trouble", "title": "つながらないとき", "body": "1. スマホのBluetoothをオフにする\n2. レシーバーと送信機の電源を切る\n3. 機器の電源を入れ直す\n4. スマホのBluetoothをオンにする\n5. もう一度、接続からやり直す", "note": "それでもダメなら、声をかけてください。", "gif": "trouble.gif"}, {"id": "iphone-beacio", "title": "beacioで使う場合", "body": "App Storeで「beacio」を入れ、SafariでODiのページを開いて、beacioの拡張機能を有効にしてください。そのあとページを再読み込みしてください。", "note": "許可画面では**「All websites」はオフ**、**「Always allow on this site」だけオン**にしてください。全てのサイトに許可するボタンは押さないでください。", "gif": "iphone-appendix-beacio.gif"}], "android": [{"id": "android-01", "title": "ODiのページを開く", "body": "Chromeでこのページを開いてください。追加で入れるアプリはありません。\n**oda-airsoft.github.io/odi-app/**", "note": "", "gif": "android-01-open-odi.gif"}, {"id": "android-02", "title": "TOPの見方", "body": "オレンジ色のボタンを、上から順に押していきます。", "note": "", "gif": "top-overview.gif"}, {"id": "android-03", "title": "レシーバーをつなぐ", "body": "レシーバーの電源を入れて、**「デバイス接続」→「レシーバーを接続」**を押し、一覧から自分のレシーバーを選んでください。", "note": "", "gif": "android-03-connect-receiver.gif"}, {"id": "android-04", "title": "送信機をつなぐ", "body": "送信機の電源を入れて、**「送信機を接続」**を押し、一覧から自分の送信機を選んでください。", "note": "他人のスマホにつながっている機器は、一覧に出ません。", "gif": "android-04-connect-transmitter.gif"}, {"id": "android-05", "title": "名前をつける", "body": "**「デバイス名変更」**で、レシーバーと送信機の両方に自分の名前をつけてください。\n例：「たなか受」「たなか送」", "note": "名前は短くしてください。他人の名前が出ていたら、切断してつなぎ直してください。", "gif": "rename-devices.gif"}, {"id": "android-06", "title": "マイデバイス登録（最初だけ）", "body": "**家か、ほかの人から離れた場所で**やってください。レシーバーと送信機の両方で**「マイデバイス登録」**を押します。", "note": "登録後は、違う機器を選んでも自動で切断されます。機器を変える時は「マイデバイス解除」、その回だけ別機器を使う時は接続前に「一時的に別機器を許可」を押してください。", "gif": "mydevice-register.gif"}, {"id": "android-07", "title": "ユーザー設定", "body": "**「ユーザー設定」**でニックネーム・チーム・役割を選んで、**「保存してTOPに戻る」**を押してください。", "note": "", "gif": "user-settings.gif"}, {"id": "android-08", "title": "パスワード（出たら）", "body": "パスワード画面が出たら、本部から伝えられたパスワードを入れてください。次回からは保存されます。", "note": "", "gif": "password.gif"}, {"id": "android-09", "title": "待機部屋に入る", "body": "TOPで**「ゲームに参加」**を押し、スマホを横向きにして**画面つけっぱなし**で開始を待ってください。", "note": "待機部屋が閉まっている間は、開くまで待ってください。ロックすると接続が切れることがあります。", "gif": "waiting-room.gif"}, {"id": "android-trouble", "title": "つながらないとき", "body": "1. スマホのBluetoothをオフにする\n2. レシーバーと送信機の電源を切る\n3. 機器の電源を入れ直す\n4. スマホのBluetoothをオンにする\n5. もう一度、接続からやり直す", "note": "それでもダメなら、声をかけてください。", "gif": "trouble.gif"}]};
+function sanitizeManualText(input) {
+  const out = JSON.parse(JSON.stringify(DEFAULT_MANUAL_TEXT));
+  if (!input || typeof input !== 'object') return out;
+  for (const os of ['iphone', 'android']) {
+    if (!Array.isArray(input[os])) continue;
+    const byId = new Map(input[os].filter(x => x && typeof x === 'object')
+      .map(x => [String(x.id || ''), x]));
+    for (const st of out[os]) {
+      const src = byId.get(st.id);
+      if (!src) continue;
+      // id / gif are fixed; only title / body / note are editable
+      if (typeof src.title === 'string') st.title = src.title.slice(0, 100);
+      if (typeof src.body === 'string') st.body = src.body.slice(0, 2000);
+      if (typeof src.note === 'string') st.note = src.note.slice(0, 2000);
+    }
+  }
+  return out;
+}
+
 export class GameRoom {
   constructor(state, env) {
     this.state = state;
@@ -176,6 +202,7 @@ export class GameRoom {
     this.teamNames = { A: 'A', B: 'B' }; // display names (HQ-editable)
     this.voiceSettings = sanitizeVoiceSettings(null); // v40 HQ-editable
     this.rolesV23Migrated = false;
+    this.manualText = null; // v72: null = unsaved, serve defaults
     this.gameRoles = this.roles; // snapshot in effect for current game
     this.endsAt = null; // epoch ms when the current game times out
     this.draw = false;
@@ -203,6 +230,7 @@ export class GameRoom {
           this.gameMode = saved.gameMode;
         if (saved.roomOpen !== undefined) this.roomOpen = saved.roomOpen !== false;
         if (typeof saved.playerPassHash === 'string') this.playerPassHash = saved.playerPassHash;
+        if (saved.manualText) this.manualText = sanitizeManualText(saved.manualText);
         if (saved.teamNames)
           this.teamNames = sanitizeTeamNames(saved.teamNames, this.teamNames);
         if (saved.voiceSettings)
@@ -235,7 +263,7 @@ export class GameRoom {
     return {
       roles: this.roles, settings: this.settings,
       friendlyFire: this.friendlyFire, gameMode: this.gameMode, roomOpen: this.roomOpen,
-      playerPassHash: this.playerPassHash,
+      playerPassHash: this.playerPassHash, manualText: this.manualText,
       teamNames: this.teamNames,
       voiceSettings: this.voiceSettings,
       rolesV23Migrated: this.rolesV23Migrated,
@@ -459,6 +487,21 @@ export class GameRoom {
 
   async fetch(request) {
     await this.loaded;
+    // v72: public manual LP texts (CORS for GitHub Pages)
+    if (new URL(request.url).pathname === '/manual-text') {
+      const cors = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+      };
+      if (request.method === 'OPTIONS')
+        return new Response(null, { status: 204, headers: cors });
+      if (request.method !== 'GET')
+        return new Response('method not allowed', { status: 405, headers: cors });
+      return new Response(
+        JSON.stringify(this.manualText || DEFAULT_MANUAL_TEXT),
+        { status: 200, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('odi server ok', { status: 200 });
     }
@@ -614,6 +657,7 @@ export class GameRoom {
         }
         conn.role = 'hq';
         this.send(ws, { type: 'auth', ok: true });
+        this.send(ws, { type: 'manualText', manualText: this.manualText || DEFAULT_MANUAL_TEXT });
         this.send(ws, this.publicState());
         return;
       }
@@ -717,6 +761,14 @@ export class GameRoom {
       if (msg.teamNames !== undefined) {
         this.teamNames = sanitizeTeamNames(msg.teamNames, this.teamNames);
         this.broadcast({ type: 'teamNames', teamNames: this.teamNames });
+      }
+      if (msg.manualText !== undefined) {
+        this.manualText = sanitizeManualText(msg.manualText);
+        this.send(ws, { type: 'manualText', manualText: this.manualText, saved: true });
+      }
+      if (msg.manualTextReset) {
+        this.manualText = null;
+        this.send(ws, { type: 'manualText', manualText: DEFAULT_MANUAL_TEXT, saved: true, reset: true });
       }
       if (msg.voiceSettings !== undefined) {
         this.voiceSettings = sanitizeVoiceSettings(msg.voiceSettings, this.voiceSettings);
@@ -1097,7 +1149,7 @@ export class GameRoom {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/ws' || url.pathname === '/') {
+    if (url.pathname === '/ws' || url.pathname === '/' || url.pathname === '/manual-text') {
       const id = env.GAME.idFromName('main');
       return env.GAME.get(id).fetch(request);
     }
