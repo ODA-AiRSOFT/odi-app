@@ -93,6 +93,14 @@ const CHIRP_MALE = ['Achird','Algenib','Algieba','Alnilam','Charon','Enceladus',
 const CHIRP_FEMALE = ['Achernar','Aoede','Autonoe','Callirrhoe','Despina','Erinome','Gacrux','Kore','Laomedeia','Leda','Pulcherrima','Sulafat','Vindemiatrix','Zephyr'];
 const CHIRP_VOICES = [...CHIRP_MALE, ...CHIRP_FEMALE];
 const TTS_MAX_CHARS = 100;
+// v69: fixed disconnect-alert lines a joined player may request in
+// addition to the editable event lines (repeated voice until the
+// device reconnects; see index.html startDisconnectAlert).
+const FIXED_PLAYER_TTS_LINES = [
+  'レシーバーが切断されました',
+  '送信機が切断されました',
+  'レシーバーと送信機が切断されました',
+];
 const TTS_DAILY_CHAR_BUDGET = 30000; // generated chars/day (cache hits free)
 const TTS_CACHE_MAX = 240;           // cached mp3 entries in DO storage
 function sanitizeVoiceSettings(input, fallback) {
@@ -518,8 +526,11 @@ export class GameRoom {
         if (CHIRP_VOICES.includes(msg.voice)) voice = msg.voice;
         if (Number.isFinite(Number(msg.rate))) rate = Number(msg.rate);
       } else if (conn.role === 'player') {
-        const allowed = new Set(EVENT_KEYS.map(k =>
-          (this.voiceSettings.events[k].text || '').trim()));
+        const allowed = new Set([
+          ...EVENT_KEYS.map(k =>
+            (this.voiceSettings.events[k].text || '').trim()),
+          ...FIXED_PLAYER_TTS_LINES,
+        ]);
         if (!allowed.has(text)) { text = ''; error = 'not-allowed'; }
       } else {
         text = ''; error = 'not-allowed';
