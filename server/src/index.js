@@ -167,6 +167,8 @@ export class GameRoom {
     this.friendlyFire = false; // HQ setting, default: friendly fire OFF
     this.gameMode = 'bt'; // v59 HQ switch: 'bt' | 'nobt' (voice only)
     this.roomOpen = true; // v67 HQ switch: closed = reject NEW joins only
+    this.screenshotBlock = false; // v70 HQ switch: player-side screenshot deterrents
+    this.playerPassHash = ''; // v70 HQ-set player password (SHA-256 hash only)
     // game-common settings (HQ-editable; applied from the next game start)
     // hp = number of times a player can be recovered by a medic
     this.settings = { hp: 4, timeLimitMin: 0, healGraceMin: 0 }; // healGraceMin 0 = disabled
@@ -201,6 +203,8 @@ export class GameRoom {
         if (saved.gameMode === 'nobt' || saved.gameMode === 'bt')
           this.gameMode = saved.gameMode;
         if (saved.roomOpen !== undefined) this.roomOpen = saved.roomOpen !== false;
+        if (saved.screenshotBlock !== undefined) this.screenshotBlock = !!saved.screenshotBlock;
+        if (typeof saved.playerPassHash === 'string') this.playerPassHash = saved.playerPassHash;
         if (saved.teamNames)
           this.teamNames = sanitizeTeamNames(saved.teamNames, this.teamNames);
         if (saved.voiceSettings)
@@ -232,7 +236,9 @@ export class GameRoom {
   masterData() {
     return {
       roles: this.roles, settings: this.settings,
-      friendlyFire: this.friendlyFire, gameMode: this.gameMode, roomOpen: this.roomOpen, teamNames: this.teamNames,
+      friendlyFire: this.friendlyFire, gameMode: this.gameMode, roomOpen: this.roomOpen,
+      screenshotBlock: this.screenshotBlock, playerPassHash: this.playerPassHash,
+      teamNames: this.teamNames,
       voiceSettings: this.voiceSettings,
       rolesV23Migrated: this.rolesV23Migrated,
     };
@@ -420,6 +426,24 @@ export class GameRoom {
     return { token, exp };
   }
 
+  // v70: public access flags (never the password or its hash)
+  accessInfo() {
+    return {
+      playerPassRequired: !!this.playerPassHash,
+      screenshotBlock: !!this.screenshotBlock,
+    };
+  }
+  async hashPlayerPass(pass) {
+    const data = new TextEncoder().encode('odi-player:' + String(pass || ''));
+    const hash = await crypto.subtle.digest('SHA-256', data);
+    return [...new Uint8Array(hash)]
+      .map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  async playerPassOk(pass) {
+    if (!this.playerPassHash) return true;
+    return (await this.hashPlayerPass(pass)) === this.playerPassHash;
+  }
+
   async fetch(request) {
     await this.loaded;
     if (request.headers.get('Upgrade') !== 'websocket') {
@@ -435,7 +459,7 @@ export class GameRoom {
     server.addEventListener('error', drop);
     // role master is public so the join screen can offer role selection
     // before joining (player state itself stays behind join/auth)
-    this.send(server, { type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode, roomOpen: this.roomOpen });
+    this.send(server, { type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode, roomOpen: this.roomOpen, ...this.accessInfo() });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -455,6 +479,7 @@ export class GameRoom {
       friendlyFire: this.friendlyFire,
       gameMode: this.gameMode,
       roomOpen: this.roomOpen,
+      ...this.accessInfo(),
       settings: this.settings,
       rules: this.rules,
       roles: this.roles,
@@ -559,6 +584,14 @@ export class GameRoom {
       return;
     }
 
+    // v70: validate the player password before joining so the gate
+    // can fail immediately instead of at join time.
+    if (msg.type === 'playerPassCheck') {
+      const ok = await this.playerPassOk(msg.pass);
+      this.send(ws, { type: 'playerPassResult', ok, ...this.accessInfo() });
+      return;
+    }
+
     if (msg.type === 'join') {
       if (msg.role === 'hq') {
         if (!this.env.HQ_PASS || String(msg.pass || '') !== this.env.HQ_PASS) {
@@ -569,6 +602,14 @@ export class GameRoom {
         conn.role = 'hq';
         this.send(ws, { type: 'auth', ok: true });
         this.send(ws, this.publicState());
+        return;
+      }
+      if (!(await this.playerPassOk(msg.pass))) {
+        conn.role = null; conn.key = null;
+        this.send(ws, {
+          type: 'joinRejected', reason: 'pass', roomOpen: this.roomOpen,
+          ...this.accessInfo(),
+        });
         return;
       }
       const team = msg.team === 'B' ? 'B' : 'A';
@@ -628,7 +669,16 @@ export class GameRoom {
       if (msg.friendlyFire !== undefined) this.friendlyFire = !!msg.friendlyFire;
       if (msg.roomOpen !== undefined) {
         this.roomOpen = msg.roomOpen !== false;
-        this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode, roomOpen: this.roomOpen });
+        this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode, roomOpen: this.roomOpen, ...this.accessInfo() });
+      }
+      if (msg.screenshotBlock !== undefined) {
+        this.screenshotBlock = !!msg.screenshotBlock;
+        this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode, roomOpen: this.roomOpen, ...this.accessInfo() });
+      }
+      if (msg.playerPass !== undefined) {
+        const pass = String(msg.playerPass || '').slice(0, 64);
+        this.playerPassHash = pass ? await this.hashPlayerPass(pass) : '';
+        this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames, voiceSettings: this.voiceSettings, gameMode: this.gameMode, roomOpen: this.roomOpen, ...this.accessInfo() });
       }
       if (msg.gameMode === 'bt' || msg.gameMode === 'nobt') {
         this.gameMode = msg.gameMode;
