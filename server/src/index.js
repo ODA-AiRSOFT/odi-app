@@ -181,6 +181,11 @@ function sanitizeManualText(input) {
   return out;
 }
 
+// v75: manual pages HQ can edit as raw HTML (see /manual-html)
+const MANUAL_HTML_FILES = ['manual.html', 'manual-iphone.html', 'manual-android.html'];
+const MANUAL_HTML_CHUNK = 40000;   // chars per DO storage value
+const MANUAL_HTML_MAX = 3000000;   // whole-page cap (base64 images incl.)
+
 export class GameRoom {
   constructor(state, env) {
     this.state = state;
@@ -487,6 +492,84 @@ export class GameRoom {
 
   async fetch(request) {
     await this.loaded;
+    // v75: HQ-edited manual page HTML. Saved copy lives in DO
+    // storage under its own keys (chunked: a page with base64
+    // images exceeds one storage value), separate from master
+    // data, so app version upgrades / deploys never reset it to
+    // the bundled default. GET is public (the manual itself is);
+    // POST/DELETE require the HQ password header.
+    if (new URL(request.url).pathname === '/manual-html') {
+      const cors = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, X-HQ-Pass',
+        'Access-Control-Expose-Headers': 'X-Manual-Updated',
+      };
+      const json = (obj, status) => new Response(JSON.stringify(obj),
+        { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+      if (request.method === 'OPTIONS')
+        return new Response(null, { status: 204, headers: cors });
+      const file = new URL(request.url).searchParams.get('file') || '';
+      if (!MANUAL_HTML_FILES.includes(file))
+        return json({ ok: false, error: 'unknown file' }, 400);
+      const metaKey = 'manualHtml:' + file + ':meta';
+      if (request.method === 'GET') {
+        const meta = await this.state.storage.get(metaKey);
+        if (!meta || !meta.chunks)
+          return json({ ok: false, error: 'not saved' }, 404);
+        const keys = Array.from({ length: meta.chunks },
+          (_, i) => 'manualHtml:' + file + ':' + i);
+        const parts = await this.state.storage.get(keys);
+        let html = '';
+        for (const k of keys) {
+          const v = parts.get(k);
+          if (typeof v !== 'string')
+            return json({ ok: false, error: 'saved data incomplete' }, 500);
+          html += v;
+        }
+        return new Response(html, { status: 200, headers: {
+          ...cors, 'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Manual-Updated': String(meta.updatedAt || ''),
+        } });
+      }
+      if (!this.env.HQ_PASS ||
+          request.headers.get('X-HQ-Pass') !== this.env.HQ_PASS)
+        return json({ ok: false, error: 'auth failed' }, 401);
+      if (request.method === 'POST') {
+        const html = await request.text();
+        if (!html.trim()) return json({ ok: false, error: 'empty' }, 400);
+        if (html.length > MANUAL_HTML_MAX)
+          return json({ ok: false, error: 'too large' }, 413);
+        const chunks = Math.ceil(html.length / MANUAL_HTML_CHUNK);
+        const entries = {};
+        for (let i = 0; i < chunks; i++)
+          entries['manualHtml:' + file + ':' + i] =
+            html.slice(i * MANUAL_HTML_CHUNK, (i + 1) * MANUAL_HTML_CHUNK);
+        const updatedAt = Date.now();
+        entries[metaKey] = { chunks, updatedAt, bytes: html.length };
+        const old = await this.state.storage.get(metaKey);
+        await this.state.storage.put(entries);
+        // drop leftover chunks when the new copy is shorter
+        if (old && old.chunks > chunks) {
+          const stale = [];
+          for (let i = chunks; i < old.chunks; i++)
+            stale.push('manualHtml:' + file + ':' + i);
+          await this.state.storage.delete(stale);
+        }
+        return json({ ok: true, updatedAt, bytes: html.length }, 200);
+      }
+      if (request.method === 'DELETE') {
+        const meta = await this.state.storage.get(metaKey);
+        const keys = [metaKey];
+        if (meta && meta.chunks)
+          for (let i = 0; i < meta.chunks; i++)
+            keys.push('manualHtml:' + file + ':' + i);
+        await this.state.storage.delete(keys);
+        return json({ ok: true }, 200);
+      }
+      return json({ ok: false, error: 'method not allowed' }, 405);
+    }
     // v72: public manual LP texts (CORS for GitHub Pages)
     if (new URL(request.url).pathname === '/manual-text') {
       const cors = {
@@ -1149,7 +1232,7 @@ export class GameRoom {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/ws' || url.pathname === '/' || url.pathname === '/manual-text') {
+    if (url.pathname === '/ws' || url.pathname === '/' || url.pathname === '/manual-text' || url.pathname === '/manual-html') {
       const id = env.GAME.idFromName('main');
       return env.GAME.get(id).fetch(request);
     }

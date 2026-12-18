@@ -1,7 +1,60 @@
 <!DOCTYPE html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ODi 初期設定マニュアル</title><style>*{box-sizing:border-box}body{margin:0;background:#111;color:#f5f5f5;font-family:'Noto Sans JP',sans-serif;text-align:center;padding:48px 20px}h1{font-size:28px}.sub{color:#bbb;margin-bottom:36px}.choice{display:block;max-width:420px;margin:18px auto;padding:28px;font-size:26px;font-weight:700;color:#fff;background:#ff7a00;border-radius:16px;text-decoration:none}.choice.android{background:#2e7d32}</style></head><body>
-<h1>ODi 初期設定マニュアル</h1><div class="sub">使っているスマホを選んでください</div>
+<!-- 文言の修正は本部の「マニュアル」タブから（HTMLそのまま編集・保存版が優先表示されます）。 -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODi 初期設定マニュアル</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#111;color:#f5f5f5;font-family:'Noto Sans JP',sans-serif;text-align:center;padding:48px 20px;padding-top:96px}
+h1{font-size:28px}
+.sub{color:#bbb;margin-bottom:36px}
+.choice{display:block;max-width:420px;margin:18px auto;padding:28px;font-size:26px;font-weight:700;color:#fff;background:#ff7a00;border-radius:16px;text-decoration:none}
+.choice.android{background:#2e7d32}
+
+/* v75: fixed header + bottom footer */
+.odi-topbar{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;align-items:center;gap:12px;
+  padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top));
+  background:rgba(10,10,10,.96);border-bottom:1px solid #333}
+.odi-topbar a{color:#ffb066;text-decoration:none;font-size:16px;font-weight:700;white-space:nowrap}
+.odi-topbar .odi-title{flex:1;text-align:center;font-weight:700;font-size:16px;color:#f5f5f5}
+.odi-topbar .odi-spacer{min-width:64px;text-align:right}
+body{padding-top:64px}
+.odi-footer{text-align:center;color:#888;font-size:13px;padding:28px 16px calc(28px + env(safe-area-inset-bottom));
+  border-top:1px solid #2a2a2a;margin-top:32px}
+</style>
+</head>
+<body>
+<div class="odi-topbar"><a href="index.html?openExternalBrowser=1#top">← TOPへ戻る</a><div class="odi-title">ODi 初期設定マニュアル</div><div class="odi-spacer"></div></div>
+<h1>ODi 初期設定マニュアル</h1>
+<div class="sub">使っているスマホを選んでください</div>
 <a class="choice" href="manual-iphone.html">iPhone</a>
 <a class="choice android" href="manual-android.html">Android</a>
-</body></html>
+<div class="odi-footer">ODi 初期設定マニュアル<br>© 2026 ODA All Rights Reserved.</div>
+
+<script>
+/* v75: if HQ saved an edited version of this manual page on the
+   server, show that instead of this bundled default. The saved
+   copy persists across app version upgrades until HQ resets it. */
+(function(){
+  if(window.__odiManualSrv)return;
+  var file=location.pathname.split('/').pop()||'manual.html';
+  fetch('https://odi-server.oda-airsoft.workers.dev/manual-html?file='+encodeURIComponent(file),{cache:'no-store'})
+    .then(function(r){return r.ok?r.text():null;})
+    .then(function(html){
+      if(!html)return;
+      window.__odiManualSrv=true;
+      var doc=new DOMParser().parseFromString(html,'text/html');
+      document.title=doc.title;
+      document.head.innerHTML=doc.head.innerHTML;
+      document.body.innerHTML=doc.body.innerHTML;
+      document.body.querySelectorAll('script').forEach(function(old){
+        var s=document.createElement('script');s.textContent=old.textContent;old.replaceWith(s);
+      });
+      window.scrollTo(0,0);
+    }).catch(function(){});
+})();
+</script>
+</body>
+</html>
