@@ -1,0 +1,227 @@
+{
+ "android": [
+  {
+   "body": "Chromeでこのページを開いてください。追加で入れるアプリはありません。\n**oda-airsoft.github.io/odi-app/**",
+   "id": "android-01",
+   "note": "",
+   "title": "ODiのページを開く",
+   "images": [
+    "android-01-open-odi.jpg"
+   ]
+  },
+  {
+   "body": "オレンジ色のボタンを、上から順に押していきます。",
+   "id": "android-02",
+   "note": "",
+   "title": "TOPの見方",
+   "images": [
+    "top-overview.jpg"
+   ]
+  },
+  {
+   "body": "レシーバーの電源を入れて、**「デバイス接続」→「レシーバーを接続」**を押し、一覧から自分のレシーバーを選んでください。",
+   "id": "android-03",
+   "note": "",
+   "title": "レシーバーをつなぐ",
+   "images": [
+    "android-03-connect-receiver.jpg"
+   ]
+  },
+  {
+   "body": "送信機の電源を入れて、**「送信機を接続」**を押し、一覧から自分の送信機を選んでください。",
+   "id": "android-04",
+   "note": "他人のスマホにつながっている機器は、一覧に出ません。",
+   "title": "送信機をつなぐ",
+   "images": [
+    "android-04-connect-transmitter.jpg"
+   ]
+  },
+  {
+   "body": "**「デバイス名変更」**で、レシーバーと送信機の両方に自分の名前をつけてください。\n例：「たなか受」「たなか送」",
+   "id": "android-05",
+   "note": "名前は短くしてください。他人の名前が出ていたら、切断してつなぎ直してください。",
+   "title": "名前をつける",
+   "images": [
+    "rename-devices.jpg"
+   ]
+  },
+  {
+   "body": "**家か、ほかの人から離れた場所で**やってください。レシーバーと送信機の両方で**「マイデバイス登録」**を押します。",
+   "id": "android-06",
+   "note": "登録後は、違う機器を選んでも自動で切断されます。機器を変える時は「マイデバイス解除」、その回だけ別機器を使う時は接続前に「一時的に別機器を許可」を押してください。",
+   "title": "マイデバイス登録（最初だけ）",
+   "images": [
+    "mydevice-register.jpg"
+   ]
+  },
+  {
+   "body": "**「ユーザー設定」**でニックネーム・チーム・役割を選んで、**「保存してTOPに戻る」**を押してください。",
+   "id": "android-07",
+   "note": "",
+   "title": "ユーザー設定",
+   "images": [
+    "user-settings.jpg"
+   ]
+  },
+  {
+   "body": "パスワード画面が出たら、本部から伝えられたパスワードを入れてください。次回からは保存されます。",
+   "id": "android-08",
+   "note": "",
+   "title": "パスワード（出たら）",
+   "images": [
+    "password-a.jpg"
+   ]
+  },
+  {
+   "body": "TOPで**「ゲームに参加」**を押し、スマホを横向きにして**画面つけっぱなし**で開始を待ってください。",
+   "id": "android-09",
+   "note": "待機部屋が閉まっている間は、開くまで待ってください。ロックすると接続が切れることがあります。",
+   "title": "待機部屋に入る",
+   "images": [
+    "waiting-room.jpg"
+   ]
+  }
+ ],
+ "android_extra": [
+  {
+   "body": "1. スマホのBluetoothをオフにする\n2. レシーバーと送信機の電源を切る\n3. 機器の電源を入れ直す\n4. スマホのBluetoothをオンにする\n5. もう一度、接続からやり直す",
+   "id": "android-trouble",
+   "label": "困ったとき",
+   "note": "それでもダメなら、声をかけてください。",
+   "title": "つながらないとき",
+   "images": [
+    "trouble.jpg"
+   ]
+  }
+ ],
+ "iphone": [
+  {
+   "body": "App Storeで**「Bluefy（ブルーファイ）」**を入れてください（無料）。",
+   "id": "iphone-01",
+   "note": "",
+   "title": "Bluefyを入れる",
+   "images": [
+    "iphone-01a.jpg",
+    "iphone-01b.jpg"
+   ]
+  },
+  {
+   "body": "Bluefyでこのページを開いてください。\n**oda-airsoft.github.io/odi-app/**",
+   "id": "iphone-02",
+   "note": "最初だけ許可画面が出ます。「ペーストを許可」とBluetoothの「許可」を押してください。通知は「許可しない」で大丈夫です。",
+   "title": "ODiのページを開く",
+   "images": [
+    "iphone-02a.jpg",
+    "iphone-02b.jpg",
+    "iphone-02c.jpg",
+    "iphone-02d.jpg",
+    "iphone-02e.jpg",
+    "iphone-02f.jpg"
+   ]
+  },
+  {
+   "body": "オレンジ色のボタンを、上から順に押していきます。",
+   "id": "iphone-03",
+   "note": "",
+   "title": "TOPの見方",
+   "images": [
+    "top-overview.jpg"
+   ]
+  },
+  {
+   "body": "レシーバーの電源を入れて、**「デバイス接続」→「レシーバーを接続」**を押し、一覧から自分のレシーバーを選んでください。",
+   "id": "iphone-04",
+   "note": "",
+   "title": "レシーバーをつなぐ",
+   "images": [
+    "iphone-04-connect-receiver.jpg"
+   ]
+  },
+  {
+   "body": "送信機の電源を入れて、**「送信機を接続」**を押し、一覧から自分の送信機を選んでください。",
+   "id": "iphone-05",
+   "note": "他人のスマホにつながっている機器は、一覧に出ません。",
+   "title": "送信機をつなぐ",
+   "images": [
+    "iphone-05-connect-transmitter.jpg"
+   ]
+  },
+  {
+   "body": "**「デバイス名変更」**で、レシーバーと送信機の両方に自分の名前をつけてください。\n例：「たなか受」「たなか送」",
+   "id": "iphone-06",
+   "note": "名前は短くしてください。他人の名前が出ていたら、切断してつなぎ直してください。",
+   "title": "名前をつける",
+   "images": [
+    "rename-devices.jpg"
+   ]
+  },
+  {
+   "body": "**家か、ほかの人から離れた場所で**やってください。レシーバーと送信機の両方で**「マイデバイス登録」**を押します。",
+   "id": "iphone-07",
+   "note": "登録後は、違う機器を選んでも自動で切断されます。機器を変える時は「マイデバイス解除」、その回だけ別機器を使う時は接続前に「一時的に別機器を許可」を押してください。",
+   "title": "マイデバイス登録（最初だけ）",
+   "images": [
+    "mydevice-register.jpg"
+   ]
+  },
+  {
+   "body": "**「ユーザー設定」**でニックネーム・チーム・役割を選んで、**「保存してTOPに戻る」**を押してください。",
+   "id": "iphone-08",
+   "note": "",
+   "title": "ユーザー設定",
+   "images": [
+    "user-settings.jpg"
+   ]
+  },
+  {
+   "body": "パスワード画面が出たら、本部から伝えられたパスワードを入れてください。次回からは保存されます。",
+   "id": "iphone-09",
+   "note": "",
+   "title": "パスワード（出たら）",
+   "images": [
+    "password-a.jpg"
+   ]
+  },
+  {
+   "body": "TOPで**「ゲームに参加」**を押して、開始を待ってください。",
+   "id": "iphone-10",
+   "note": "待機部屋が閉まっている間は、開くまで待ってください。",
+   "title": "待機部屋に入る",
+   "images": [
+    "waiting-room.jpg"
+   ]
+  },
+  {
+   "body": "スマホを横向きにして、**画面はつけっぱなし**で待ってください。",
+   "id": "iphone-11",
+   "note": "ロックすると接続が切れることがあります。他のアプリに切り替えないでください。",
+   "title": "横向きで待つ",
+   "images": [
+    "iphone-11-landscape.jpg"
+   ]
+  }
+ ],
+ "iphone_extra": [
+  {
+   "body": "1. スマホのBluetoothをオフにする\n2. レシーバーと送信機の電源を切る\n3. 機器の電源を入れ直す\n4. スマホのBluetoothをオンにする\n5. もう一度、接続からやり直す",
+   "id": "iphone-trouble",
+   "label": "困ったとき",
+   "note": "それでもダメなら、声をかけてください。",
+   "title": "つながらないとき",
+   "images": [
+    "trouble.jpg"
+   ]
+  },
+  {
+   "body": "App Storeで「beacio」を入れ、SafariでODiのページを開いて、beacioの拡張機能を有効にしてください。そのあとページを再読み込みしてください。",
+   "id": "iphone-beacio",
+   "label": "付録",
+   "note": "許可画面では**「All websites」はオフ**、**「Always allow on this site」だけオン**にしてください。全てのサイトに許可するボタンは押さないでください。",
+   "title": "beacioで使う場合",
+   "images": [
+    "iphone-appendix-beacio.jpg"
+   ]
+  }
+ ],
+ "version": 1
+}
