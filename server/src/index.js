@@ -203,7 +203,7 @@ export class GameRoom {
     this.playerPassHash = ''; // v70 HQ-set player password (SHA-256 hash only)
     // game-common settings (HQ-editable; applied from the next game start)
     // hp = number of times a player can be recovered by a medic
-    this.settings = { hp: 4, timeLimitMin: 0, healGraceMin: 0 }; // healGraceMin 0 = disabled
+    this.settings = { hp: 4, timeLimitMin: 0, healGraceMin: 0, droneMaxUses: 3, droneMaxSec: 60 }; // 0 = unlimited (healGrace / drone limits)
     this.rules = { ...this.settings }; // snapshot in effect for current game
     this.roles = DEFAULT_ROLES.map(r => ({ ...r })); // role master (HQ-editable)
     this.teamNames = { A: 'A', B: 'B' }; // display names (HQ-editable)
@@ -222,6 +222,8 @@ export class GameRoom {
     // and the server verifies team/HQ before touching the SFU)
     this.drones = new Map();
     this.droneSubs = new Map(); // subToken -> {sessionId, team, connKey}
+    this.droneUses = { A: 0, B: 0 }; // v89 successful publishes this game, per team
+    this.droneTimers = new Map(); // team -> auto-stop timer
     this.rolesV80Migrated = false;
     // restore persisted master data before serving any request; seed
     // defaults into storage only when nothing has been saved yet
@@ -235,6 +237,10 @@ export class GameRoom {
             this.settings.timeLimitMin = saved.settings.timeLimitMin;
           if (Number.isFinite(saved.settings.healGraceMin))
             this.settings.healGraceMin = saved.settings.healGraceMin;
+          if (Number.isFinite(saved.settings.droneMaxUses))
+            this.settings.droneMaxUses = saved.settings.droneMaxUses;
+          if (Number.isFinite(saved.settings.droneMaxSec))
+            this.settings.droneMaxSec = saved.settings.droneMaxSec;
           this.rules = { ...this.settings };
         }
         if (saved.friendlyFire !== undefined)
@@ -685,7 +691,7 @@ export class GameRoom {
   sendJoined(p) {
     this.notifyPlayer(p, {
       type: 'joined', key: p.key, playerId: p.playerId, team: p.team,
-      roleId: this.roleOf(p, false).id,
+      roleId: this.roleOf(p, false).id, ...this.droneLimitInfo(p.team),
     });
   }
 
@@ -737,14 +743,27 @@ export class GameRoom {
     }
     return out;
   }
+  // v89 limits come from the rules snapshot taken at game start:
+  // droneMaxUses per team per game, droneMaxSec per flight; 0 = off.
+  droneLimitInfo(team) {
+    const maxUses = Number(this.rules.droneMaxUses) || 0;
+    return {
+      droneUsesLeft: maxUses > 0 ? Math.max(0, maxUses - (this.droneUses[team] || 0)) : null,
+      usesLeft: maxUses > 0 ? Math.max(0, maxUses - (this.droneUses[team] || 0)) : null,
+      droneLimitSec: Number(this.rules.droneMaxSec) || 0,
+      limitSec: Number(this.rules.droneMaxSec) || 0,
+    };
+  }
   stopDrone(team, reason) {
     const d = this.drones.get(team);
     if (!d) return;
+    clearTimeout(this.droneTimers.get(team));
+    this.droneTimers.delete(team);
     this.drones.delete(team);
     for (const [tok, sub] of [...this.droneSubs])
       if (sub.team === team) this.droneSubs.delete(tok);
     for (const ws of this.droneAudience(team))
-      this.send(ws, { type: 'droneStopped', team, name: d.name, reason: reason || 'stop' });
+      this.send(ws, { type: 'droneStopped', team, name: d.name, reason: reason || 'stop', ...this.droneLimitInfo(team) });
   }
   stopAllDrones(reason) {
     for (const team of [...this.drones.keys()]) this.stopDrone(team, reason);
@@ -762,7 +781,7 @@ export class GameRoom {
       if (conn.role === 'hq' ||
           (conn.role === 'player' &&
            (this.players.get(conn.key) || {}).team === team))
-        this.send(ws, { type: 'droneStarted', team, name: d.name, key: d.key });
+        this.send(ws, { type: 'droneStarted', team, name: d.name, key: d.key, endsAt: d.endsAt || null, ...this.droneLimitInfo(team) });
     }
   }
   async onDroneMessage(ws, conn, msg) {
@@ -778,7 +797,12 @@ export class GameRoom {
       if (me.status !== 'alive') { fail('not-alive'); return; }
       if (!this.roleOf(me, true).drone) { fail('not-drone-role'); return; }
       const cur = this.drones.get(me.team);
-      if (cur && cur.key !== me.key) { fail('busy:' + cur.name); return; }
+      if (cur && cur.key === me.key) { fail('already-live'); return; }
+      if (cur) { fail('busy:' + cur.name); return; }
+      const maxUses = Number(this.rules.droneMaxUses) || 0;
+      if (maxUses > 0 && (this.droneUses[me.team] || 0) >= maxUses) {
+        fail('use-limit'); return;
+      }
       const sdp = String(msg.sdp || '');
       const mid = String(msg.mid || '0').slice(0, 8);
       if (!sdp || sdp.length > 60000) { fail('bad-sdp'); return; }
@@ -793,10 +817,21 @@ export class GameRoom {
       const trackOk = tr.json && Array.isArray(tr.json.tracks) &&
         tr.json.tracks.some(t => t && !t.errorCode);
       if (!tr.ok || !answer || !trackOk) { fail('sfu-track'); return; }
-      this.drones.set(me.team, { key: me.key, name: me.name, sessionId });
-      this.send(ws, { type: 'droneResult', reqId, ok: true, sessionDescription: answer });
+      this.droneUses[me.team] = (this.droneUses[me.team] || 0) + 1;
+      const limitSec = Number(this.rules.droneMaxSec) || 0;
+      const endsAt = limitSec > 0 ? Date.now() + limitSec * 1000 : null;
+      this.drones.set(me.team, { key: me.key, name: me.name, sessionId, endsAt });
+      if (limitSec > 0) {
+        clearTimeout(this.droneTimers.get(me.team));
+        this.droneTimers.set(me.team, setTimeout(() => {
+          const d = this.drones.get(me.team);
+          if (d && d.sessionId === sessionId) this.stopDrone(me.team, 'time-limit');
+        }, limitSec * 1000));
+      }
+      const info = { endsAt, ...this.droneLimitInfo(me.team) };
+      this.send(ws, { type: 'droneResult', reqId, ok: true, sessionDescription: answer, ...info });
       for (const ws2 of this.droneAudience(me.team))
-        this.send(ws2, { type: 'droneStarted', team: me.team, name: me.name, key: me.key });
+        this.send(ws2, { type: 'droneStarted', team: me.team, name: me.name, key: me.key, ...info });
       return;
     }
     if (msg.type === 'droneStop') {
@@ -832,7 +867,7 @@ export class GameRoom {
       crypto.getRandomValues(bytes);
       const subToken = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
       this.droneSubs.set(subToken, { sessionId, team, connKey: conn.key || 'hq' });
-      this.send(ws, { type: 'droneResult', reqId, ok: true, sessionDescription: offer, subToken, team, name: d.name });
+      this.send(ws, { type: 'droneResult', reqId, ok: true, sessionDescription: offer, subToken, team, name: d.name, endsAt: d.endsAt || null, ...this.droneLimitInfo(team) });
       return;
     }
     if (msg.type === 'droneRenegotiate') {
@@ -1021,6 +1056,10 @@ export class GameRoom {
         this.settings.timeLimitMin = clamp(st.timeLimitMin, 0, 180, this.settings.timeLimitMin);
       if (st.healGraceMin !== undefined)
         this.settings.healGraceMin = clamp(st.healGraceMin, 0, 180, this.settings.healGraceMin || 0);
+      if (st.droneMaxUses !== undefined)
+        this.settings.droneMaxUses = Math.round(clamp(st.droneMaxUses, 0, 99, this.settings.droneMaxUses ?? 3));
+      if (st.droneMaxSec !== undefined)
+        this.settings.droneMaxSec = Math.round(clamp(st.droneMaxSec, 0, 3600, this.settings.droneMaxSec ?? 60));
       if (msg.roles !== undefined) {
         this.roles = sanitizeRoles(msg.roles, this.roles);
         this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames });
@@ -1049,6 +1088,7 @@ export class GameRoom {
 
     if (conn.role === 'hq' && msg.type === 'start') {
       this.stopAllDrones('start');
+      this.droneUses = { A: 0, B: 0 };
       this.pregenerateEventVoices();
       this.healTokens.clear();
       this.clearAllHealGrace();
@@ -1110,6 +1150,7 @@ export class GameRoom {
           attack: role.attack, power: Math.round(Math.log2(role.attack)), hp: this.rules.hp,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
           selfHeal: !!role.selfHeal, drone: !!role.drone,
+          ...this.droneLimitInfo(me.team),
           endsAt: this.endsAt, serverNow: Date.now(),
         });
       }
@@ -1126,6 +1167,7 @@ export class GameRoom {
     // to alive with initial HP, phase back to lobby (waiting)
     if (conn.role === 'hq' && msg.type === 'reset') {
       this.stopAllDrones('reset');
+      this.droneUses = { A: 0, B: 0 };
       this.healTokens.clear();
       this.clearAllHealGrace();
       this.shooterMap.clear();
