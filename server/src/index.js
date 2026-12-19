@@ -26,6 +26,7 @@ const DEFAULT_ROLES = [
   { id: 'machine-gunner', name: '機関銃手', attack: 2, medic: false, selfHeal: false },
   { id: 'fo', name: 'FO', attack: 2, medic: false, selfHeal: false },
   { id: 'medic', name: 'メディック', attack: 2, medic: true, selfHeal: false },
+  { id: 'drone-scout', name: 'ドローン偵察', attack: 2, medic: false, selfHeal: false, drone: true },
 ];
 
 function sanitizeAttack(r) {
@@ -150,6 +151,7 @@ function sanitizeRoles(input, fallback) {
       attack: sanitizeAttack(r),
       medic: !!r.medic,
       selfHeal: !!r.selfHeal,
+      drone: !!r.drone, // v80 recon drone role toggle
     });
   }
   return roles.length ? roles : fallback;
@@ -215,6 +217,12 @@ export class GameRoom {
     this.healTokens = new Map(); // v49: one-time QR heal tokens
     this.healTimers = new Map(); // v66: key -> treatment-grace timer
     this.shooterMap = new Map(); // v66: shooterId (team bit incl.) -> player key
+    // v80 recon drone: team -> {key,name,sessionId} publisher (SFU
+    // session id never leaves the server; viewers subscribe by team
+    // and the server verifies team/HQ before touching the SFU)
+    this.drones = new Map();
+    this.droneSubs = new Map(); // subToken -> {sessionId, team, connKey}
+    this.rolesV80Migrated = false;
     // restore persisted master data before serving any request; seed
     // defaults into storage only when nothing has been saved yet
     this.loaded = state.blockConcurrencyWhile(async () => {
@@ -241,6 +249,15 @@ export class GameRoom {
         if (saved.voiceSettings)
           this.voiceSettings = sanitizeVoiceSettings(saved.voiceSettings, this.voiceSettings);
         this.rolesV23Migrated = !!saved.rolesV23Migrated;
+        this.rolesV80Migrated = !!saved.rolesV80Migrated;
+        if (!this.rolesV80Migrated) {
+          // v80 one-time: append the drone scout default once if no
+          // drone-capable role exists yet (HQ can delete it after)
+          if (!this.roles.some(r => r.drone))
+            this.roles.push({ id: 'drone-scout', name: 'ドローン偵察', attack: 2, medic: false, selfHeal: false, drone: true });
+          this.rolesV80Migrated = true;
+          this.saveMaster();
+        }
         if (!this.rolesV23Migrated) {
           // one-time migration: split the old combined FO-medic default
           // by appending separate FO / medic defaults. The combined role
@@ -272,6 +289,7 @@ export class GameRoom {
       teamNames: this.teamNames,
       voiceSettings: this.voiceSettings,
       rolesV23Migrated: this.rolesV23Migrated,
+      rolesV80Migrated: this.rolesV80Migrated,
     };
   }
   saveMaster() {
@@ -424,6 +442,7 @@ export class GameRoom {
       this.healTimers.delete(p.key);
       if (this.phase !== 'playing' || p.status !== 'injured') return;
       p.status = 'retired'; p.healDeadline = null;
+      this.droneDownFor(p, 'down');
       this.clearHealTokens(p.key);
       this.notifyPlayer(p, { type: 'retired', hp: p.hp,
         parts: this.partsOf(p), reason: 'heal-grace' });
@@ -467,6 +486,7 @@ export class GameRoom {
   // non-HQ socket so nobody keeps operating on the old password;
   // clients drop their cached password and must re-enter the new one.
   disconnectPlayersForPassChange() {
+    this.stopAllDrones('pass-change');
     for (const [ws, conn] of [...this.clients]) {
       if (conn.role === 'hq') continue;
       if (conn.role === 'player') {
@@ -636,7 +656,7 @@ export class GameRoom {
           parts: this.partsOf(p),
           online: p.online, bleRx: p.bleRx, bleTx: p.bleTx,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
-          selfHeal: !!role.selfHeal,
+          selfHeal: !!role.selfHeal, drone: !!role.drone,
         };
       }),
     };
@@ -669,6 +689,164 @@ export class GameRoom {
     });
   }
 
+  // ---- v80 recon drone (Cloudflare Realtime SFU) ----
+  // All SFU signaling goes through this DO over the existing
+  // WebSocket: the App Secret (Worker secrets SFU_APP_ID /
+  // SFU_APP_SECRET) never reaches clients, and the publisher's SFU
+  // session id is never sent to anyone. Viewers ask by team; the
+  // server checks same-team (or HQ) before subscribing them, so
+  // the enemy team gets neither the notice nor a subscription.
+  sfuReady() { return !!(this.env.SFU_APP_ID && this.env.SFU_APP_SECRET); }
+  async sfuCall(path, body) {
+    const res = await fetch(
+      'https://rtc.live.cloudflare.com/v1/apps/' + this.env.SFU_APP_ID + path, {
+        method: body === undefined ? 'POST' : 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + this.env.SFU_APP_SECRET,
+          'Content-Type': 'application/json',
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    let json = null;
+    try { json = await res.json(); } catch {}
+    return { ok: res.ok, status: res.status, json };
+  }
+  async sfuRenegotiate(sessionId, sdp) {
+    const res = await fetch(
+      'https://rtc.live.cloudflare.com/v1/apps/' + this.env.SFU_APP_ID +
+      '/sessions/' + sessionId + '/renegotiate', {
+        method: 'PUT',
+        headers: {
+          'Authorization': 'Bearer ' + this.env.SFU_APP_SECRET,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionDescription: { type: 'answer', sdp } }),
+      });
+    let json = null;
+    try { json = await res.json(); } catch {}
+    return { ok: res.ok, status: res.status, json };
+  }
+  droneAudience(team) {
+    // sockets allowed to know about this team's drone: teammates + HQ
+    const out = [];
+    for (const [ws, c] of this.clients) {
+      if (c.role === 'hq') { out.push(ws); continue; }
+      if (c.role !== 'player') continue;
+      const p = this.players.get(c.key);
+      if (p && p.team === team) out.push(ws);
+    }
+    return out;
+  }
+  stopDrone(team, reason) {
+    const d = this.drones.get(team);
+    if (!d) return;
+    this.drones.delete(team);
+    for (const [tok, sub] of [...this.droneSubs])
+      if (sub.team === team) this.droneSubs.delete(tok);
+    for (const ws of this.droneAudience(team))
+      this.send(ws, { type: 'droneStopped', team, name: d.name, reason: reason || 'stop' });
+  }
+  stopAllDrones(reason) {
+    for (const team of [...this.drones.keys()]) this.stopDrone(team, reason);
+    this.droneSubs.clear();
+  }
+  // publisher became injured/retired/removed/disconnected: drone down
+  droneDownFor(player, reason) {
+    const d = this.drones.get(player.team);
+    if (d && d.key === player.key) this.stopDrone(player.team, reason || 'down');
+  }
+  notifyDroneState(ws, conn) {
+    // late joiner / HQ login during a game: tell them what is live
+    if (this.phase !== 'playing') return;
+    for (const [team, d] of this.drones) {
+      if (conn.role === 'hq' ||
+          (conn.role === 'player' &&
+           (this.players.get(conn.key) || {}).team === team))
+        this.send(ws, { type: 'droneStarted', team, name: d.name, key: d.key });
+    }
+  }
+  async onDroneMessage(ws, conn, msg) {
+    const reqId = String(msg.reqId || '').slice(0, 32);
+    const fail = (reason) =>
+      this.send(ws, { type: 'droneResult', reqId, ok: false, reason });
+    if (!this.sfuReady()) { fail('sfu-not-configured'); return; }
+    if (msg.type === 'dronePublish') {
+      if (conn.role !== 'player') { fail('not-player'); return; }
+      const me = this.players.get(conn.key);
+      if (!me) { fail('not-player'); return; }
+      if (this.phase !== 'playing' || this.gameMode === 'nobt') { fail('not-playing'); return; }
+      if (me.status !== 'alive') { fail('not-alive'); return; }
+      if (!this.roleOf(me, true).drone) { fail('not-drone-role'); return; }
+      const cur = this.drones.get(me.team);
+      if (cur && cur.key !== me.key) { fail('busy:' + cur.name); return; }
+      const sdp = String(msg.sdp || '');
+      const mid = String(msg.mid || '0').slice(0, 8);
+      if (!sdp || sdp.length > 60000) { fail('bad-sdp'); return; }
+      const ses = await this.sfuCall('/sessions/new');
+      const sessionId = ses.json && ses.json.sessionId;
+      if (!ses.ok || !sessionId) { fail('sfu-session'); return; }
+      const tr = await this.sfuCall('/sessions/' + sessionId + '/tracks/new', {
+        sessionDescription: { type: 'offer', sdp },
+        tracks: [{ location: 'local', mid, trackName: 'camera' }],
+      });
+      const answer = tr.json && tr.json.sessionDescription;
+      const trackOk = tr.json && Array.isArray(tr.json.tracks) &&
+        tr.json.tracks.some(t => t && !t.errorCode);
+      if (!tr.ok || !answer || !trackOk) { fail('sfu-track'); return; }
+      this.drones.set(me.team, { key: me.key, name: me.name, sessionId });
+      this.send(ws, { type: 'droneResult', reqId, ok: true, sessionDescription: answer });
+      for (const ws2 of this.droneAudience(me.team))
+        this.send(ws2, { type: 'droneStarted', team: me.team, name: me.name, key: me.key });
+      return;
+    }
+    if (msg.type === 'droneStop') {
+      if (conn.role === 'player') {
+        const me = this.players.get(conn.key);
+        if (me) this.droneDownFor(me, 'stop');
+      }
+      this.send(ws, { type: 'droneResult', reqId, ok: true });
+      return;
+    }
+    if (msg.type === 'droneSubscribe') {
+      let team = null;
+      if (conn.role === 'hq') team = msg.team === 'B' ? 'B' : 'A';
+      else if (conn.role === 'player') {
+        const me = this.players.get(conn.key);
+        if (!me) { fail('not-player'); return; }
+        if (me.status === 'retired') { fail('retired'); return; }
+        team = me.team; // players can only ever watch their own team
+      } else { fail('not-joined'); return; }
+      const d = this.drones.get(team);
+      if (!d) { fail('not-live'); return; }
+      const ses = await this.sfuCall('/sessions/new');
+      const sessionId = ses.json && ses.json.sessionId;
+      if (!ses.ok || !sessionId) { fail('sfu-session'); return; }
+      const tr = await this.sfuCall('/sessions/' + sessionId + '/tracks/new', {
+        tracks: [{ location: 'remote', sessionId: d.sessionId, trackName: 'camera' }],
+      });
+      const offer = tr.json && tr.json.sessionDescription;
+      const trackOk = tr.json && Array.isArray(tr.json.tracks) &&
+        tr.json.tracks.some(t => t && !t.errorCode);
+      if (!tr.ok || !offer || !trackOk) { fail('sfu-track'); return; }
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      const subToken = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+      this.droneSubs.set(subToken, { sessionId, team, connKey: conn.key || 'hq' });
+      this.send(ws, { type: 'droneResult', reqId, ok: true, sessionDescription: offer, subToken, team, name: d.name });
+      return;
+    }
+    if (msg.type === 'droneRenegotiate') {
+      const sub = this.droneSubs.get(String(msg.subToken || ''));
+      if (!sub || sub.connKey !== (conn.key || 'hq')) { fail('bad-sub'); return; }
+      const sdp = String(msg.sdp || '');
+      if (!sdp || sdp.length > 60000) { fail('bad-sdp'); return; }
+      const r = await this.sfuRenegotiate(sub.sessionId, sdp);
+      if (!r.ok) { fail('sfu-renegotiate'); return; }
+      this.send(ws, { type: 'droneResult', reqId, ok: true });
+      return;
+    }
+  }
+
   async onMessage(ws, data) {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
@@ -676,6 +854,10 @@ export class GameRoom {
     if (!conn) return;
 
     if (msg.type === 'ping') { this.send(ws, { type: 'pong' }); return; }
+    if (msg.type === 'dronePublish' || msg.type === 'droneStop' ||
+        msg.type === 'droneSubscribe' || msg.type === 'droneRenegotiate') {
+      await this.onDroneMessage(ws, conn, msg); return;
+    }
 
     // v43: speech request over WS. HQ (authenticated) may request any
     // voice / text (preview + event test); a joined player may only
@@ -742,6 +924,7 @@ export class GameRoom {
         this.send(ws, { type: 'auth', ok: true });
         this.send(ws, { type: 'manualText', manualText: this.manualText || DEFAULT_MANUAL_TEXT });
         this.send(ws, this.publicState());
+        this.notifyDroneState(ws, conn);
         return;
       }
       if (!(await this.playerPassOk(msg.pass))) {
@@ -802,6 +985,7 @@ export class GameRoom {
       conn.role = 'player'; conn.key = player.key;
       this.sendJoined(player);
       this.broadcastState();
+      this.notifyDroneState(ws, conn);
       return;
     }
 
@@ -864,6 +1048,7 @@ export class GameRoom {
     }
 
     if (conn.role === 'hq' && msg.type === 'start') {
+      this.stopAllDrones('start');
       this.pregenerateEventVoices();
       this.healTokens.clear();
       this.clearAllHealGrace();
@@ -924,7 +1109,7 @@ export class GameRoom {
           friendlyFire: this.friendlyFire,
           attack: role.attack, power: Math.round(Math.log2(role.attack)), hp: this.rules.hp,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
-          selfHeal: !!role.selfHeal,
+          selfHeal: !!role.selfHeal, drone: !!role.drone,
           endsAt: this.endsAt, serverNow: Date.now(),
         });
       }
@@ -940,6 +1125,7 @@ export class GameRoom {
     // v35: "next game" after end - keep participants, everyone back
     // to alive with initial HP, phase back to lobby (waiting)
     if (conn.role === 'hq' && msg.type === 'reset') {
+      this.stopAllDrones('reset');
       this.healTokens.clear();
       this.clearAllHealGrace();
       this.shooterMap.clear();
@@ -987,6 +1173,7 @@ export class GameRoom {
       const p = this.players.get(String(msg.id || ''));
       if (!p) return;
       if (msg.action === 'team') {
+        this.droneDownFor(p, 'stop');
         const team = msg.team === 'B' ? 'B' : 'A';
         if (p.team !== team) {
           p.team = team;
@@ -994,12 +1181,14 @@ export class GameRoom {
           this.sendJoined(p);
         }
       } else if (msg.action === 'role') {
+        this.droneDownFor(p, 'stop');
         if (this.roles.some(r => r.id === msg.roleId)) p.roleId = msg.roleId;
       } else if (msg.action === 'hp') {
         p.hp = Math.max(0, Math.min(99, Math.floor(Number(msg.hp) || 0)));
       } else if (msg.action === 'status') {
         const st = ['alive', 'injured', 'retired'].includes(msg.status) ? msg.status : null;
         if (!st) return;
+        if (st !== 'alive') this.droneDownFor(p, 'down');
         const prev = p.status;
         this.clearHealTokens(p.key); // v49: stale QR must not heal a new injury
         if (st === 'injured' && prev === 'alive') {
@@ -1034,6 +1223,7 @@ export class GameRoom {
           p.status = st; // same-status no-op / retired -> injured manual move
         }
       } else if (msg.action === 'remove') {
+        this.droneDownFor(p, 'stop');
         this.notifyPlayer(p, { type: 'removed' });
         const pws = this.connOf(p.key);
         if (pws) { const c = this.clients.get(pws); if (c) { c.role = null; c.key = null; } }
@@ -1064,6 +1254,7 @@ export class GameRoom {
         this.send(ws, { type: 'leaveRejected', reason: 'playing' });
         return;
       }
+      this.droneDownFor(me, 'stop');
       this.clearHealTokens(me.key);
       this.clearHealGrace(me);
       this.players.delete(me.key);
@@ -1139,6 +1330,7 @@ export class GameRoom {
         const shooter = this.players.get(shooterKey);
         if (shooter && shooter.status !== 'alive') return;
       }
+      this.droneDownFor(me, 'down'); // v80: hit = drone down
       this.clearHealTokens(me.key); // v49
       // one hit = injured (own shots and further hits become invalid via
       // the device disable command). HP counts remaining medic recoveries.
@@ -1165,6 +1357,7 @@ export class GameRoom {
   }
 
   endGame(winner, draw) {
+    this.stopAllDrones('end');
     if (this.gameMode === 'nobt') { winner = null; draw = false; }
     this.healTokens.clear();
     this.clearAllHealGrace();
@@ -1221,6 +1414,9 @@ export class GameRoom {
     this.clients.delete(ws);
     if (conn && conn.role === 'player') {
       const p = this.players.get(conn.key);
+      if (p) this.droneDownFor(p, 'disconnect');
+      for (const [tok, sub] of [...this.droneSubs])
+        if (sub.connKey === conn.key) this.droneSubs.delete(tok);
       if (p) {
         p.online = false; p.bleRx = false; p.bleTx = false;
         this.broadcastState();
