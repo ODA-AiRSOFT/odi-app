@@ -101,6 +101,10 @@ const FIXED_PLAYER_TTS_LINES = [
   'レシーバーが切断されました',
   '送信機が切断されました',
   'レシーバーと送信機が切断されました',
+  // v102: ready-button voice test (waiting room). Without this the
+  // player TTS request was rejected as not-allowed and the client
+  // showed 音声を生成できませんでした.
+  '準備完了',
 ];
 const TTS_DAILY_CHAR_BUDGET = 30000; // generated chars/day (cache hits free)
 const TTS_CACHE_MAX = 240;           // cached mp3 entries in DO storage
