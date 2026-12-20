@@ -660,7 +660,7 @@ export class GameRoom {
           hp: p.hp, status: p.status, alive: p.status === 'alive',
           healDeadline: p.healDeadline || null,
           parts: this.partsOf(p),
-          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx,
+          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx, ready: !!p.ready,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
           selfHeal: !!role.selfHeal, drone: !!role.drone,
         };
@@ -1012,7 +1012,7 @@ export class GameRoom {
         player = {
           key, playerId, name, team, roleId: roleId || this.roles[0].id,
           hp: this.settings.hp,
-          status: 'alive', online: true, bleRx: false, bleTx: false,
+          status: 'alive', online: true, bleRx: false, bleTx: false, ready: false,
           parts: [0, 0, 0, 0], woundNext: 0,
         };
         this.players.set(key, player);
@@ -1087,6 +1087,7 @@ export class GameRoom {
     }
 
     if (conn.role === 'hq' && msg.type === 'start') {
+      for (const p of this.players.values()) p.ready = false; // v101
       this.stopAllDrones('start');
       this.droneUses = { A: 0, B: 0 };
       this.pregenerateEventVoices();
@@ -1175,7 +1176,7 @@ export class GameRoom {
       this.endsAt = null;
       clearTimeout(this.gameTimer);
       for (const p of this.players.values()) {
-        p.hp = this.settings.hp; p.status = 'alive'; this.resetParts(p);
+        p.hp = this.settings.hp; p.status = 'alive'; p.ready = false; this.resetParts(p);
       }
       this.broadcast({ type: 'reset' });
       this.broadcastState();
@@ -1309,6 +1310,16 @@ export class GameRoom {
 
     if (msg.type === 'ble') {
       me.bleRx = !!msg.rx; me.bleTx = !!msg.tx;
+      this.broadcastState();
+      return;
+    }
+
+    // v101: ready flag for the waiting room (HQ headcount + who is
+    // still on a break). Accepted only before the game starts;
+    // cleared on start and reset so it never carries over.
+    if (msg.type === 'ready') {
+      if (this.phase === 'playing') return;
+      me.ready = !!msg.ready;
       this.broadcastState();
       return;
     }
