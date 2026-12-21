@@ -1488,16 +1488,20 @@ export class GameRoom {
     this.draw = !!draw;
     this.endsAt = null;
     clearTimeout(this.gameTimer);
-    this.broadcast({ type: 'end', winner, draw: this.draw });
-    this.broadcastState();
     // v103: automatic reset after the result has been shown/heard, so
     // HQ no longer has to press reset before the next game.
+    // v105: set autoResetAt (and arm the timer) BEFORE broadcasting the
+    // ended state. In v104 it was set after broadcastState(), so the
+    // state HQ received had autoResetAt=null and nothing re-sent it
+    // until the reset itself -- the countdown never appeared.
     clearTimeout(this.autoResetTimer);
     this.autoResetAt = Date.now() + 10000; // v104: HQ countdown label
     this.autoResetTimer = setTimeout(() => {
       this.autoResetTimer = null; this.autoResetAt = null;
       if (this.phase === 'ended') this.resetGame();
     }, 10000);
+    this.broadcast({ type: 'end', winner, draw: this.draw });
+    this.broadcastState();
   }
 
   onTimeout() {
