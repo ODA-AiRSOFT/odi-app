@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>ODi GPSテスト</title>
+<style>
+:root{--accent:#ffa500;--ok:#37d67a;--ng:#ff5252;--muted:#9a9a9a;--line:#333}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#fff;font-family:"Noto Sans JP",-apple-system,BlinkMacSystemFont,sans-serif;padding:20px 16px 32px}
+main{max-width:640px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px}
+.ver{color:var(--accent);font-size:13px;margin-left:8px}
+.sub{color:var(--muted);font-size:13px;margin:0 0 18px;line-height:1.6}
+.status{border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:17px;font-weight:700;margin-bottom:14px}
+.status.ok{color:var(--ok);border-color:var(--ok)}
+.status.ng{color:var(--ng);border-color:var(--ng)}
+table{width:100%;border-collapse:collapse;margin-bottom:16px}
+th,td{border-bottom:1px solid var(--line);padding:10px 4px;text-align:left;vertical-align:top;font-size:15px}
+th{color:var(--muted);font-weight:400;width:38%}
+td{font-variant-numeric:tabular-nums;word-break:break-all}
+.row{display:flex;gap:10px}
+button{flex:1;min-height:52px;border-radius:14px;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#000}
+button:disabled{opacity:.4;cursor:default}
+#log{margin-top:16px;color:var(--muted);font-size:12px;line-height:1.7;white-space:pre-wrap;word-break:break-all}
+footer{margin-top:28px;text-align:center;color:#666;font-size:12px;line-height:1.8}
+</style>
+</head>
+<body>
+<main>
+<h1>GPSテスト<span class="ver">v106</span></h1>
+<p class="sub">この端末・ブラウザで位置情報（Geolocation）が取得できるかの単体テストです。位置情報はこの画面に表示するだけで、送信・保存はしません。</p>
+<div id="status" class="status">未開始</div>
+<table>
+<tr><th>取得可否</th><td id="avail">-</td></tr>
+<tr><th>緯度</th><td id="lat">-</td></tr>
+<tr><th>経度</th><td id="lon">-</td></tr>
+<tr><th>精度</th><td id="acc">-</td></tr>
+<tr><th>高度</th><td id="alt">-</td></tr>
+<tr><th>方位</th><td id="head">-</td></tr>
+<tr><th>速度</th><td id="speed">-</td></tr>
+<tr><th>更新時刻</th><td id="time">-</td></tr>
+<tr><th>更新回数</th><td id="count">0</td></tr>
+<tr><th>エラー</th><td id="err">-</td></tr>
+<tr><th>許可状態</th><td id="perm">-</td></tr>
+<tr><th>セキュア接続</th><td id="secure">-</td></tr>
+<tr><th>ブラウザ</th><td id="ua">-</td></tr>
+</table>
+<div class="row">
+<button id="start" class="primary">取得開始</button>
+<button id="stop" disabled>停止</button>
+</div>
+<div id="log"></div>
+<footer>© 2026 ODi All Rights Reserved.<br>QRコードは株式会社デンソーウェーブの登録商標です。記載の会社名・製品名は各権利者の商標または登録商標です。<br>また、本アプリは非公式の私的利用向けツールであり、機器メーカーおよび関係各社とは関係ありません。</footer>
+</main>
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id);};
+var watchId=null,count=0;
+function fmt(v,unit,digits){
+  if(v===null||v===undefined||!isFinite(v))return '-';
+  return v.toFixed(digits)+(unit||'');
+}
+function now(){return new Date().toLocaleTimeString('ja-JP',{hour12:false});}
+function log(msg){
+  var el=$('log');
+  el.textContent=(now()+' '+msg+'\n'+el.textContent).split('\n').slice(0,12).join('\n');
+}
+function setStatus(text,cls){
+  var el=$('status');el.textContent=text;el.className='status'+(cls?' '+cls:'');
+}
+$('secure').textContent=window.isSecureContext?'はい（HTTPS等）':'いいえ';
+$('ua').textContent=navigator.userAgent;
+if(!('geolocation' in navigator)){
+  $('avail').textContent='不可（Geolocation未対応）';
+  setStatus('このブラウザは位置情報に未対応です','ng');
+  $('start').disabled=true;
+}else{
+  $('avail').textContent='対応（未取得）';
+}
+if(navigator.permissions&&navigator.permissions.query){
+  navigator.permissions.query({name:'geolocation'}).then(function(p){
+    $('perm').textContent=p.state;
+    p.onchange=function(){$('perm').textContent=p.state;log('許可状態: '+p.state);};
+  }).catch(function(){$('perm').textContent='確認不可';});
+}else{
+  $('perm').textContent='確認不可';
+}
+function onPos(pos){
+  count++;
+  var c=pos.coords;
+  $('avail').textContent='取得できた';
+  $('lat').textContent=fmt(c.latitude,'',7);
+  $('lon').textContent=fmt(c.longitude,'',7);
+  $('acc').textContent=fmt(c.accuracy,' m',1);
+  $('alt').textContent=fmt(c.altitude,' m',1);
+  $('head').textContent=fmt(c.heading,' °',0);
+  $('speed').textContent=fmt(c.speed,' m/s',1);
+  $('time').textContent=new Date(pos.timestamp).toLocaleString('ja-JP',{hour12:false});
+  $('count').textContent=String(count);
+  $('err').textContent='-';
+  setStatus('取得中（精度 '+fmt(c.accuracy,' m',0)+'）','ok');
+  log('取得 #'+count+' 精度 '+fmt(c.accuracy,' m',1));
+}
+function onErr(e){
+  var names={1:'許可が拒否された（PERMISSION_DENIED）',2:'位置を取得できない（POSITION_UNAVAILABLE）',3:'時間切れ（TIMEOUT）'};
+  var msg=(names[e.code]||('コード '+e.code))+(e.message?' / '+e.message:'');
+  $('avail').textContent='取得できていない';
+  $('err').textContent=msg;
+  $('time').textContent=now();
+  setStatus('エラー: '+msg,'ng');
+  log('エラー: '+msg);
+}
+$('start').addEventListener('click',function(){
+  if(watchId!==null)return;
+  setStatus('取得中…（許可ダイアログが出たら許可してください）');
+  log('watchPosition 開始');
+  watchId=navigator.geolocation.watchPosition(onPos,onErr,{
+    enableHighAccuracy:true,timeout:20000,maximumAge:0
+  });
+  $('start').disabled=true;$('stop').disabled=false;
+});
+$('stop').addEventListener('click',function(){
+  if(watchId===null)return;
+  navigator.geolocation.clearWatch(watchId);
+  watchId=null;
+  setStatus('停止しました');
+  log('停止');
+  $('start').disabled=false;$('stop').disabled=true;
+});
+})();
+</script>
+</body>
+</html>
