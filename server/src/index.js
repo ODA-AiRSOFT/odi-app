@@ -110,6 +110,9 @@ const FIXED_PLAYER_TTS_LINES = [
   // player TTS request was rejected as not-allowed and the client
   // showed 音声を生成できませんでした.
   '準備完了',
+  '準備を取り消しました',
+  // v104: injured announcement must always be requestable
+  '負傷しました',
 ];
 const TTS_DAILY_CHAR_BUDGET = 30000; // generated chars/day (cache hits free)
 const TTS_CACHE_MAX = 240;           // cached mp3 entries in DO storage
@@ -118,6 +121,8 @@ function sanitizeVoiceSettings(input, fallback) {
   const out = JSON.parse(JSON.stringify(base));
   if (!out.events) out.events = JSON.parse(JSON.stringify(DEFAULT_EVENT_SOUNDS));
   delete out.texts; // v39 shape, migrated into events below
+  if (out.events.hit && !out.events.hit.text)
+    out.events.hit.text = DEFAULT_EVENT_SOUNDS.hit.text; // v104
   if (!input || typeof input !== 'object') return out;
   if (CHIRP_VOICES.includes(input.voice)) out.voice = input.voice;
   else if (typeof input.voiceType === 'string') // migrate v41 device-voice types
@@ -126,10 +131,10 @@ function sanitizeVoiceSettings(input, fallback) {
   const r = Number(input.rate);
   if (Number.isFinite(r)) out.rate = Math.max(0.6, Math.min(2.2, r));
   if (input.events && typeof input.events === 'object') {
-    // v103 migration: settings saved before the ready rows existed had
-    // a blank hit line, so no injured announcement ever played. Fill
-    // it once; after the next save the row exists and blank is honored.
-    const preV103 = !input.events.ready;
+    // v104: a blank hit line means no injured announcement at all.
+    // The v103 one-time fill missed settings that were re-saved with
+    // the ready rows present but the hit text still blank, so fill a
+    // blank hit line unconditionally (HQ can still change the text).
     for (const k of EVENT_KEYS) {
       const e = input.events[k];
       if (!e || typeof e !== 'object') continue;
@@ -137,7 +142,7 @@ function sanitizeVoiceSettings(input, fallback) {
         if (FX_OPTIONS.includes(e[f])) out.events[k][f] = e[f];
       // blank text is a valid setting (no speech), keep it as-is
       if (typeof e.text === 'string') out.events[k].text = e.text.trim().slice(0, 60);
-      if (preV103 && k === 'hit' && !out.events.hit.text)
+      if (k === 'hit' && !out.events.hit.text)
         out.events.hit.text = DEFAULT_EVENT_SOUNDS.hit.text;
     }
   } else if (input.texts && typeof input.texts === 'object') {
@@ -147,6 +152,8 @@ function sanitizeVoiceSettings(input, fallback) {
         out.events[k].text = input.texts[k].trim().slice(0, 60);
     }
   }
+  if (out.events.hit && !out.events.hit.text)
+    out.events.hit.text = DEFAULT_EVENT_SOUNDS.hit.text; // v104
   return out;
 }
 
@@ -240,6 +247,7 @@ export class GameRoom {
     this.droneUses = { A: 0, B: 0 }; // v89 successful publishes this game, per team
     this.droneTimers = new Map(); // team -> auto-stop timer
     this.autoResetTimer = null; // v103: end -> automatic reset
+    this.autoResetAt = null; // v104: epoch ms, for HQ countdown label
     this.rolesV80Migrated = false;
     // restore persisted master data before serving any request; seed
     // defaults into storage only when nothing has been saved yet
@@ -513,7 +521,7 @@ export class GameRoom {
       if (conn.role === 'hq') continue;
       if (conn.role === 'player') {
         const p = this.players.get(conn.key);
-        if (p) { p.online = false; p.bleRx = false; p.bleTx = false; }
+        if (p) { p.online = false; p.bleRx = false; p.bleTx = false; p.ready = false; } // v104
       }
       conn.role = null; conn.key = null;
       this.send(ws, { type: 'passChanged', playerPassRequired: true });
@@ -667,6 +675,7 @@ export class GameRoom {
       teamNames: this.teamNames,
       voiceSettings: this.voiceSettings,
       endsAt: this.endsAt,
+      autoResetAt: this.autoResetAt || null, // v104
       draw: this.draw,
       serverNow: Date.now(),
       players: [...this.players.values()].map(p => {
@@ -707,6 +716,7 @@ export class GameRoom {
   sendJoined(p) {
     this.notifyPlayer(p, {
       type: 'joined', key: p.key, playerId: p.playerId, team: p.team,
+      phase: this.phase, inGame: !!p.inGame, // v104: reconnect knows bench/participant at once
       roleId: this.roleOf(p, false).id, ...this.droneLimitInfo(p.team),
     });
   }
@@ -1106,7 +1116,10 @@ export class GameRoom {
     }
 
     if (conn.role === 'hq' && msg.type === 'start') {
-      if (this.phase === 'playing') return;
+      // v104: start only from the lobby. Starting from 'ended' (before
+      // the auto-reset) skipped the reset and let ready flags pressed
+      // during the result screen carry into the next game.
+      if (this.phase !== 'lobby') return;
       // v103: only ready (and online) players take part. Everyone else
       // stays in the waiting room as a bench player (inGame=false) and
       // is excluded from device ids, hits, wipe counts and drones.
@@ -1115,7 +1128,7 @@ export class GameRoom {
         this.send(ws, { type: 'startRejected', reason: 'no-ready' });
         return;
       }
-      clearTimeout(this.autoResetTimer); this.autoResetTimer = null;
+      clearTimeout(this.autoResetTimer); this.autoResetTimer = null; this.autoResetAt = null;
       for (const p of this.players.values()) {
         p.inGame = participants.includes(p);
         p.ready = false;
@@ -1150,6 +1163,7 @@ export class GameRoom {
           this.send(ws2, { type: 'start', gameMode: 'nobt',
             endsAt: this.endsAt, serverNow: Date.now() });
         }
+        this.notifyBench();
         this.broadcastState();
         return;
       }
@@ -1187,6 +1201,7 @@ export class GameRoom {
           endsAt: this.endsAt, serverNow: Date.now(),
         });
       }
+      this.notifyBench();
       this.broadcastState();
       return;
     }
@@ -1315,7 +1330,7 @@ export class GameRoom {
     if (msg.type === 'leave') {
       // v58: no leaving mid-game (prevents full-HP rejoin loophole);
       // HQ removal remains the only exit while playing.
-      if (this.phase === 'playing') {
+      if (this.phase === 'playing' && me.inGame) { // v104: bench may leave
         this.send(ws, { type: 'leaveRejected', reason: 'playing' });
         return;
       }
@@ -1340,7 +1355,7 @@ export class GameRoom {
     // still on a break). Accepted only before the game starts;
     // cleared on start and reset so it never carries over.
     if (msg.type === 'ready') {
-      if (this.phase === 'playing') return;
+      if (this.phase !== 'lobby') return; // v104: not during ended either
       me.ready = !!msg.ready;
       this.broadcastState();
       return;
@@ -1431,10 +1446,21 @@ export class GameRoom {
     }
   }
 
+  // v104: tell bench players explicitly that the game started without
+  // them, so their client disables its devices even if its own state
+  // lookup misses. Participants get 'start'; bench gets this.
+  notifyBench() {
+    for (const [ws, c] of this.clients) {
+      if (c.role !== 'player') continue;
+      const p = this.players.get(c.key);
+      if (p && !p.inGame) this.send(ws, { type: 'bench' });
+    }
+  }
+
   // v103: extracted from the HQ reset branch so endGame can run it
   // automatically; manual reset stays available for an immediate reset.
   resetGame() {
-    clearTimeout(this.autoResetTimer); this.autoResetTimer = null;
+    clearTimeout(this.autoResetTimer); this.autoResetTimer = null; this.autoResetAt = null;
     this.stopAllDrones('reset');
     this.droneUses = { A: 0, B: 0 };
     this.healTokens.clear();
@@ -1467,8 +1493,9 @@ export class GameRoom {
     // v103: automatic reset after the result has been shown/heard, so
     // HQ no longer has to press reset before the next game.
     clearTimeout(this.autoResetTimer);
+    this.autoResetAt = Date.now() + 10000; // v104: HQ countdown label
     this.autoResetTimer = setTimeout(() => {
-      this.autoResetTimer = null;
+      this.autoResetTimer = null; this.autoResetAt = null;
       if (this.phase === 'ended') this.resetGame();
     }, 10000);
   }
@@ -1522,6 +1549,11 @@ export class GameRoom {
         if (sub.connKey === conn.key) this.droneSubs.delete(tok);
       if (p) {
         p.online = false; p.bleRx = false; p.bleTx = false;
+        // v104: a disconnected record's ready flag must not survive:
+        // a stale tab/record that once pressed ready otherwise counts
+        // as a participant while the person in front of the screen
+        // looks unready. Reconnecting players press ready again.
+        if (this.phase === 'lobby') p.ready = false;
         this.broadcastState();
       }
     }
