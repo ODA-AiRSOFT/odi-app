@@ -57,14 +57,15 @@ function sanitizeTeamNames(input, fallback) {
 // plays fx1 -> fx2 -> speech text (blank = silent) -> fx3 on the device.
 // The v39 squelch+utterance x3 repetition is abolished.
 const EVENT_KEYS = ['join','start','hit','call','heal','medic','allyDown','retire',
-  'remain5','remain1','remain30','win','lose','draw','end','connect','disconnect','hqVoice'];
+  'remain5','remain1','remain30','win','lose','draw','end','connect','disconnect','hqVoice',
+  'ready','readyCancel','disconnectAlert']; // v103: every used voice has a row
 const FX_OPTIONS = ['','hit','call','heal','notify','ally-down','disconnect','connect',
   'count-beep','count-go','countdown','start','end','hotaru','win','lose',
   'radio-start','radio-end','radio-hiss'];
 const DEFAULT_EVENT_SOUNDS = {
   join: { fx1: 'connect', fx2: 'notify', text: '', fx3: '' },
   start: { fx1: 'countdown', fx2: '', text: '作戦開始', fx3: '' },
-  hit: { fx1: 'hit', fx2: '', text: '', fx3: '' },
+  hit: { fx1: 'hit', fx2: '', text: '負傷しました', fx3: '' }, // v103: injured announcement
   call: { fx1: 'call', fx2: '', text: '', fx3: '' },
   heal: { fx1: 'heal', fx2: '', text: '', fx3: '' },
   medic: { fx1: '', fx2: '', text: '負傷者あり', fx3: '' },
@@ -80,6 +81,10 @@ const DEFAULT_EVENT_SOUNDS = {
   connect: { fx1: 'connect', fx2: '', text: '', fx3: '' },
   disconnect: { fx1: 'disconnect', fx2: '', text: '', fx3: '' },
   hqVoice: { fx1: 'notify', fx2: 'radio-start', text: '', fx3: 'radio-end' },
+  ready: { fx1: 'notify', fx2: '', text: '準備完了', fx3: '' },
+  readyCancel: { fx1: 'notify', fx2: '', text: '準備を取り消しました', fx3: '' },
+  // text is a sample; the actual line names the disconnected device(s)
+  disconnectAlert: { fx1: '', fx2: '', text: 'レシーバーが切断されました', fx3: '' },
 };
 const DEFAULT_VOICE_SETTINGS = {
   voice: 'Charon', rate: 1.5,
@@ -121,6 +126,10 @@ function sanitizeVoiceSettings(input, fallback) {
   const r = Number(input.rate);
   if (Number.isFinite(r)) out.rate = Math.max(0.6, Math.min(2.2, r));
   if (input.events && typeof input.events === 'object') {
+    // v103 migration: settings saved before the ready rows existed had
+    // a blank hit line, so no injured announcement ever played. Fill
+    // it once; after the next save the row exists and blank is honored.
+    const preV103 = !input.events.ready;
     for (const k of EVENT_KEYS) {
       const e = input.events[k];
       if (!e || typeof e !== 'object') continue;
@@ -128,6 +137,8 @@ function sanitizeVoiceSettings(input, fallback) {
         if (FX_OPTIONS.includes(e[f])) out.events[k][f] = e[f];
       // blank text is a valid setting (no speech), keep it as-is
       if (typeof e.text === 'string') out.events[k].text = e.text.trim().slice(0, 60);
+      if (preV103 && k === 'hit' && !out.events.hit.text)
+        out.events.hit.text = DEFAULT_EVENT_SOUNDS.hit.text;
     }
   } else if (input.texts && typeof input.texts === 'object') {
     // migrate v39 saved texts into the matching event rows
@@ -228,6 +239,7 @@ export class GameRoom {
     this.droneSubs = new Map(); // subToken -> {sessionId, team, connKey}
     this.droneUses = { A: 0, B: 0 }; // v89 successful publishes this game, per team
     this.droneTimers = new Map(); // team -> auto-stop timer
+    this.autoResetTimer = null; // v103: end -> automatic reset
     this.rolesV80Migrated = false;
     // restore persisted master data before serving any request; seed
     // defaults into storage only when nothing has been saved yet
@@ -664,7 +676,7 @@ export class GameRoom {
           hp: p.hp, status: p.status, alive: p.status === 'alive',
           healDeadline: p.healDeadline || null,
           parts: this.partsOf(p),
-          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx, ready: !!p.ready,
+          online: p.online, bleRx: p.bleRx, bleTx: p.bleTx, ready: !!p.ready, inGame: !!p.inGame,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
           selfHeal: !!role.selfHeal, drone: !!role.drone,
         };
@@ -743,7 +755,7 @@ export class GameRoom {
       if (c.role === 'hq') { out.push(ws); continue; }
       if (c.role !== 'player') continue;
       const p = this.players.get(c.key);
-      if (p && p.team === team) out.push(ws);
+      if (p && p.inGame && p.team === team) out.push(ws); // v103 bench excluded
     }
     return out;
   }
@@ -784,7 +796,8 @@ export class GameRoom {
     for (const [team, d] of this.drones) {
       if (conn.role === 'hq' ||
           (conn.role === 'player' &&
-           (this.players.get(conn.key) || {}).team === team))
+           (this.players.get(conn.key) || {}).inGame &&
+            (this.players.get(conn.key) || {}).team === team))
         this.send(ws, { type: 'droneStarted', team, name: d.name, key: d.key, endsAt: d.endsAt || null, ...this.droneLimitInfo(team) });
     }
   }
@@ -798,6 +811,7 @@ export class GameRoom {
       const me = this.players.get(conn.key);
       if (!me) { fail('not-player'); return; }
       if (this.phase !== 'playing' || this.gameMode === 'nobt') { fail('not-playing'); return; }
+      if (!me.inGame) { fail('not-in-game'); return; } // v103: ready-only participants
       if (me.status !== 'alive') { fail('not-alive'); return; }
       if (!this.roleOf(me, true).drone) { fail('not-drone-role'); return; }
       const cur = this.drones.get(me.team);
@@ -852,6 +866,7 @@ export class GameRoom {
       else if (conn.role === 'player') {
         const me = this.players.get(conn.key);
         if (!me) { fail('not-player'); return; }
+        if (!me.inGame) { fail('not-in-game'); return; } // v103 bench cannot watch
         if (me.status === 'retired') { fail('retired'); return; }
         team = me.team; // players can only ever watch their own team
       } else { fail('not-joined'); return; }
@@ -1016,7 +1031,7 @@ export class GameRoom {
         player = {
           key, playerId, name, team, roleId: roleId || this.roles[0].id,
           hp: this.settings.hp,
-          status: 'alive', online: true, bleRx: false, bleTx: false, ready: false,
+          status: 'alive', online: true, bleRx: false, bleTx: false, ready: false, inGame: false,
           parts: [0, 0, 0, 0], woundNext: 0,
         };
         this.players.set(key, player);
@@ -1091,7 +1106,20 @@ export class GameRoom {
     }
 
     if (conn.role === 'hq' && msg.type === 'start') {
-      for (const p of this.players.values()) p.ready = false; // v101
+      if (this.phase === 'playing') return;
+      // v103: only ready (and online) players take part. Everyone else
+      // stays in the waiting room as a bench player (inGame=false) and
+      // is excluded from device ids, hits, wipe counts and drones.
+      const participants = [...this.players.values()].filter(p => p.ready && p.online);
+      if (!participants.length) {
+        this.send(ws, { type: 'startRejected', reason: 'no-ready' });
+        return;
+      }
+      clearTimeout(this.autoResetTimer); this.autoResetTimer = null;
+      for (const p of this.players.values()) {
+        p.inGame = participants.includes(p);
+        p.ready = false;
+      }
       this.stopAllDrones('start');
       this.droneUses = { A: 0, B: 0 };
       this.pregenerateEventVoices();
@@ -1102,7 +1130,7 @@ export class GameRoom {
       this.rules = { ...this.settings };
       this.gameRoles = this.roles.map(r => ({ ...r }));
       if (this.gameMode !== 'nobt') {
-        for (const p of this.players.values()) {
+        for (const p of participants) {
           p.hp = this.rules.hp; p.status = 'alive'; this.resetParts(p);
         }
       }
@@ -1117,6 +1145,8 @@ export class GameRoom {
         // v59 Bluetoothなし: announcement only, no HP/status management
         for (const [ws2, c2] of this.clients) {
           if (c2.role !== 'player') continue;
+          const me0 = this.players.get(c2.key);
+          if (!me0 || !me0.inGame) continue;
           this.send(ws2, { type: 'start', gameMode: 'nobt',
             endsAt: this.endsAt, serverNow: Date.now() });
         }
@@ -1128,24 +1158,22 @@ export class GameRoom {
       // v37 used consecutive ids, so player2's RX id (2) collided with
       // player1's shooter id (2) and enemy hits were suppressed as
       // self-shots by the receiver / friendly bitmap.
-      const deviceIds = new Map([...this.players.values()]
-        .map((p, i) => [p.key, i * 2 + 1]));
+      const deviceIds = new Map(participants.map((p, i) => [p.key, i * 2 + 1]));
       // v66: shooter id includes the team bit (deviceId+1, +128 for
       // team B), matching the TX PLAYER encoding on the client.
       // Previously TX was encoded team=0, so team B shots looked like
       // team-0 shooters and team A receivers suppressed them.
       const shooterIdOf = p => deviceIds.get(p.key) + 1 + (p.team === 'B' ? 128 : 0);
-      this.shooterMap = new Map([...this.players.values()]
-        .map(p => [shooterIdOf(p), p.key]));
+      this.shooterMap = new Map(participants.map(p => [shooterIdOf(p), p.key]));
       const allShooters = [...this.shooterMap.keys()];
       for (const [ws2, c2] of this.clients) {
         if (c2.role !== 'player') continue;
         const me = this.players.get(c2.key);
-        if (!me) continue;
+        if (!me || !me.inGame) continue;
         const role = this.roleOf(me, true);
         const friendly = this.friendlyFire
           ? [shooterIdOf(me)]
-          : [...this.players.values()]
+          : participants
               .filter(p => p.team === me.team)
               .map(p => shooterIdOf(p));
         this.send(ws2, {
@@ -1169,21 +1197,10 @@ export class GameRoom {
     }
 
     // v35: "next game" after end - keep participants, everyone back
-    // to alive with initial HP, phase back to lobby (waiting)
+    // to alive with initial HP, phase back to lobby (waiting).
+    // v103: also runs automatically shortly after endGame.
     if (conn.role === 'hq' && msg.type === 'reset') {
-      this.stopAllDrones('reset');
-      this.droneUses = { A: 0, B: 0 };
-      this.healTokens.clear();
-      this.clearAllHealGrace();
-      this.shooterMap.clear();
-      this.phase = 'lobby'; this.winner = null; this.draw = false;
-      this.endsAt = null;
-      clearTimeout(this.gameTimer);
-      for (const p of this.players.values()) {
-        p.hp = this.settings.hp; p.status = 'alive'; p.ready = false; this.resetParts(p);
-      }
-      this.broadcast({ type: 'reset' });
-      this.broadcastState();
+      this.resetGame();
       return;
     }
 
@@ -1233,6 +1250,7 @@ export class GameRoom {
       } else if (msg.action === 'hp') {
         p.hp = Math.max(0, Math.min(99, Math.floor(Number(msg.hp) || 0)));
       } else if (msg.action === 'status') {
+        if (this.phase === 'playing' && !p.inGame) return; // v103 bench
         const st = ['alive', 'injured', 'retired'].includes(msg.status) ? msg.status : null;
         if (!st) return;
         if (st !== 'alive') this.droneDownFor(p, 'down');
@@ -1332,7 +1350,7 @@ export class GameRoom {
     // on their own screen. Only the injured player themselves, only
     // while playing.
     if (msg.type === 'healToken') {
-      if (this.gameMode === 'nobt' || this.phase !== 'playing' || me.status !== 'injured') return;
+      if (this.gameMode === 'nobt' || this.phase !== 'playing' || !me.inGame || me.status !== 'injured') return;
       const { token, exp } = this.issueHealToken(me);
       this.send(ws, { type: 'healToken', token, exp, serverNow: Date.now() });
       return;
@@ -1343,7 +1361,7 @@ export class GameRoom {
     // shown on the injured player's screen (proximity proof, v49).
     // Self-recovery only when the medic's own role has selfHeal
     // enabled (and the medic is the injured one); no QR needed there.
-    if (msg.type === 'medicRevive' && this.gameMode !== 'nobt' && this.phase === 'playing') {
+    if (msg.type === 'medicRevive' && this.gameMode !== 'nobt' && this.phase === 'playing' && me.inGame) {
       const myRole = this.roleOf(me, true);
       const fail = (reason) => this.send(ws,
         { type: 'medicReviveResult', ok: false, reason });
@@ -1378,7 +1396,7 @@ export class GameRoom {
       return;
     }
 
-    if (msg.type === 'hit' && this.gameMode !== 'nobt' && this.phase === 'playing' && me.status === 'alive') {
+    if (msg.type === 'hit' && this.gameMode !== 'nobt' && this.phase === 'playing' && me.inGame && me.status === 'alive') {
       // v66 server-side backstop: a shot from an injured/retired
       // shooter never counts, even if their transmitter still fired
       // (IR OFF on the client is the first line, this is the second).
@@ -1413,7 +1431,28 @@ export class GameRoom {
     }
   }
 
+  // v103: extracted from the HQ reset branch so endGame can run it
+  // automatically; manual reset stays available for an immediate reset.
+  resetGame() {
+    clearTimeout(this.autoResetTimer); this.autoResetTimer = null;
+    this.stopAllDrones('reset');
+    this.droneUses = { A: 0, B: 0 };
+    this.healTokens.clear();
+    this.clearAllHealGrace();
+    this.shooterMap.clear();
+    this.phase = 'lobby'; this.winner = null; this.draw = false;
+    this.endsAt = null;
+    clearTimeout(this.gameTimer);
+    for (const p of this.players.values()) {
+      p.hp = this.settings.hp; p.status = 'alive'; p.ready = false;
+      p.inGame = false; this.resetParts(p);
+    }
+    this.broadcast({ type: 'reset' });
+    this.broadcastState();
+  }
+
   endGame(winner, draw) {
+    if (this.phase !== 'playing') return;
     this.stopAllDrones('end');
     if (this.gameMode === 'nobt') { winner = null; draw = false; }
     this.healTokens.clear();
@@ -1425,13 +1464,20 @@ export class GameRoom {
     clearTimeout(this.gameTimer);
     this.broadcast({ type: 'end', winner, draw: this.draw });
     this.broadcastState();
+    // v103: automatic reset after the result has been shown/heard, so
+    // HQ no longer has to press reset before the next game.
+    clearTimeout(this.autoResetTimer);
+    this.autoResetTimer = setTimeout(() => {
+      this.autoResetTimer = null;
+      if (this.phase === 'ended') this.resetGame();
+    }, 10000);
   }
 
   onTimeout() {
     if (this.phase !== 'playing') return;
     // injured players can still return, so they count as standing
     const standing = t => [...this.players.values()]
-      .filter(p => p.team === t && p.status !== 'retired').length;
+      .filter(p => p.team === t && p.inGame && p.status !== 'retired').length;
     const a = standing('A'), b = standing('B');
     if (a === b) this.endGame(null, true);
     else this.endGame(a > b ? 'A' : 'B', false);
@@ -1440,7 +1486,7 @@ export class GameRoom {
   checkWipe() {
     if (this.gameMode === 'nobt' || this.phase !== 'playing') return;
     const teams = ['A', 'B'].map(t => {
-      const ps = [...this.players.values()].filter(p => p.team === t);
+      const ps = [...this.players.values()].filter(p => p.team === t && p.inGame);
       return {
         team: t, total: ps.length,
         standing: ps.filter(p => p.status !== 'retired').length,
