@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>ODi GPS MAP</title>
+<style>
+:root{--accent:#ffa500;--bg:#000;--panel:rgba(8,8,8,.82);--line:rgba(255,255,255,.28);--txt:#fff;--mut:#bbb;--a:#ffa500;--b:#37b6ff;--ok:#35d05a;--ng:#ff453a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:"Noto Sans JP",system-ui,sans-serif;overflow:hidden;touch-action:none}
+#map{position:fixed;inset:0;width:100%;height:100%;display:block;background:#111}
+.num{font-family:"Bebas Neue","Arial Narrow",system-ui,sans-serif;letter-spacing:.04em}
+.btn{width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.btn svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.btn.on{background:var(--accent);color:#000;border-color:var(--accent)}
+.btn:active{transform:scale(.96)}
+#topleft{position:fixed;top:10px;left:10px;display:flex;gap:8px;align-items:center;z-index:5}
+#meshchip{height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);color:#fff;padding:0 14px;display:flex;gap:6px;align-items:center;font-size:15px;cursor:pointer}
+#meshchip svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8}
+#status{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;max-width:46vw;overflow:hidden;text-overflow:ellipsis}
+#status b{color:var(--accent)}
+#compass{position:fixed;top:10px;right:10px;width:76px;height:76px;z-index:5;border-radius:50%;border:1px solid var(--line);background:var(--panel);cursor:pointer;padding:0;color:#fff}
+#compass svg{width:100%;height:100%}
+#rightbtns{position:fixed;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:5}
+#leftbtns{position:fixed;left:10px;bottom:86px;display:flex;flex-direction:column;gap:8px;z-index:5}
+#scale{position:fixed;left:74px;bottom:86px;z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000}
+#scalebar{height:5px;border-left:2px solid #fff;border-right:2px solid #fff;border-bottom:2px solid #fff;margin-top:2px}
+#attr{position:fixed;right:8px;bottom:64px;z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
+#attr a{color:#ddd}
+#bottom{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);display:flex;gap:14px;align-items:center;padding:6px 12px calc(6px + env(safe-area-inset-bottom));font-size:12px;min-height:56px;overflow-x:auto;white-space:nowrap}
+#bottom .lab{color:var(--mut);font-size:10px;display:block}
+#bottom .val{font-size:16px}
+#bottom .val.big{font-size:19px;color:var(--accent)}
+.pop{position:fixed;z-index:8;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none}
+.pop.show{display:block}
+#meshpop{top:70px;left:10px;width:230px}
+#meshpop h3,#caspop h3{margin:0 0 8px;font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:999px;padding:7px 11px;font-size:14px;cursor:pointer}
+.chip.on{background:var(--accent);color:#000;border-color:var(--accent)}
+.stepper{display:flex;align-items:center;gap:10px;margin-top:10px}
+.stepper button{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:20px}
+.stepper .num{font-size:24px;min-width:64px;text-align:center}
+#caspop{left:74px;bottom:86px;width:270px}
+#caspop .coord{font-size:20px;color:var(--accent);word-break:break-all}
+#caspop p{margin:6px 0;color:var(--mut);font-size:12px;line-height:1.5}
+.wide{width:100%;height:46px;border:none;border-radius:10px;background:var(--accent);color:#000;font-size:16px;font-weight:700;cursor:pointer;margin-top:8px}
+.ghost{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:#fff;font-size:14px;cursor:pointer;margin-top:6px}
+#selinfo{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;z-index:7;background:rgba(10,10,10,.92);border:1px solid var(--accent);border-radius:12px;padding:8px 12px;display:none;align-items:center;gap:12px;font-size:13px;max-width:92vw}
+#selinfo.show{display:flex}
+#selinfo button{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;display:flex;align-items:center;justify-content:center}
+#selinfo button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+#setup{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;padding:16px}
+#setup.show{display:flex}
+#setup .card{background:#111;border:1px solid var(--line);border-radius:16px;padding:18px;width:min(420px,94vw)}
+#setup h2{margin:0 0 4px;font-size:19px}
+#setup p{color:var(--mut);font-size:13px;line-height:1.6}
+#setup label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
+#setup input,#setup select{width:100%;height:46px;border-radius:10px;border:1px solid var(--line);background:#000;color:#fff;padding:0 12px;font-size:16px}
+#toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:9;background:rgba(10,10,10,.92);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;display:none;white-space:nowrap}
+@media (max-height:430px){.btn{width:46px;height:46px}#compass{width:64px;height:64px}#bottom{min-height:50px}#leftbtns{bottom:74px}#scale{bottom:74px}}
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+
+<!-- Material Symbols (Google Icons, Apache-2.0) inspired shapes, drawn as
+     inline SVG sprite paths; no web font / CDN. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-satellite" viewBox="0 0 24 24"><rect x="9" y="9" width="6" height="6" rx="1" transform="rotate(45 12 12)"/><path d="M7 7 3.5 3.5M5.8 3.2 3.2 5.8M17 17l3.5 3.5M18.2 20.8l2.6-2.6M7 17l-3 3M17 7l3-3"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></symbol>
+<symbol id="i-map" viewBox="0 0 24 24"><path d="M8 4 3 6v14l5-2 8 2 5-2V4l-5 2-8-2Zm0 0v14M16 6v14"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-myloc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="7"/></symbol>
+<symbol id="i-pinadd" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.4-6.5-10.2A6.5 6.5 0 0 1 12 4a6.5 6.5 0 0 1 6.5 6.8C18.5 15.6 12 21 12 21Z"/><path d="M12 8v6M9 11h6"/></symbol>
+<symbol id="i-cas" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+</defs></svg>
+
+<div id="topleft">
+  <button class="btn" id="b-layer" title="衛星写真／イラスト地図 切替" aria-label="衛星写真／イラスト地図 切替"><svg><use href="#i-satellite"/></svg></button>
+  <button id="meshchip" title="メッシュ間隔" aria-label="メッシュ間隔"><svg><use href="#i-grid"/></svg><span class="num" id="meshval">10m</span></button>
+</div>
+<div id="status">GPS取得中…</div>
+<button id="compass" title="コンパス（タップで方位センサー許可）" aria-label="コンパス">
+  <svg viewBox="0 0 100 100"><g id="dial">
+    <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(255,255,255,.35)"/>
+    <path d="M50 8 L57 34 L50 28 L43 34 Z" fill="#ff453a"/>
+    <path d="M50 92 L57 66 L50 72 L43 66 Z" fill="#888"/>
+    <text x="50" y="24" text-anchor="middle" font-size="15" fill="#ff453a" font-weight="700">N</text>
+    <text x="82" y="55" text-anchor="middle" font-size="12" fill="#ddd">E</text>
+    <text x="50" y="88" text-anchor="middle" font-size="12" fill="#ddd">S</text>
+    <text x="18" y="55" text-anchor="middle" font-size="12" fill="#ddd">W</text>
+  </g><path d="M50 30 L55 50 L50 45 L45 50 Z" fill="#ffa500"/><text id="hdgtxt" x="50" y="63" text-anchor="middle" font-size="13" fill="#fff">---°</text></svg>
+</button>
+<div id="rightbtns">
+  <button class="btn" id="b-zin" title="拡大" aria-label="拡大"><svg><use href="#i-plus"/></svg></button>
+  <button class="btn" id="b-zout" title="縮小" aria-label="縮小"><svg><use href="#i-minus"/></svg></button>
+  <button class="btn on" id="b-follow" title="現在地へ／追従" aria-label="現在地へ／追従"><svg><use href="#i-myloc"/></svg></button>
+</div>
+<div id="leftbtns">
+  <button class="btn" id="b-mark" title="マーキング" aria-label="マーキング"><svg><use href="#i-pinadd"/></svg></button>
+  <button class="btn" id="b-cas" title="CAS要請" aria-label="CAS要請"><svg><use href="#i-cas"/></svg></button>
+</div>
+<div id="scale"><span id="scalelab">50 m</span><div id="scalebar"></div></div>
+<div id="attr">出典：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a></div>
+
+<div class="pop" id="meshpop">
+  <h3>メッシュ間隔</h3>
+  <div class="chips" id="meshchips"></div>
+  <div class="stepper"><button id="meshminus" aria-label="1m減らす">−</button><div class="num" id="meshnum">10 m</div><button id="meshplus" aria-label="1m増やす">＋</button></div>
+  <button class="ghost" id="meshclose">閉じる</button>
+</div>
+
+<div class="pop" id="caspop">
+  <h3>CAS要請</h3>
+  <div class="coord num" id="cascoord">-</div>
+  <p id="casdetail">目標は画面中央の照準。地図を動かして合わせてください。要請は本部と味方に送られます（判定は本部確認）。</p>
+  <div class="chips" id="caschips"></div>
+  <button class="wide" id="cassend">この座標で要請する</button>
+  <button class="ghost" id="casclose">閉じる</button>
+</div>
+
+<div id="selinfo"><span id="seltext"></span>
+  <button id="seldel" title="削除" aria-label="削除"><svg><use href="#i-trash"/></svg></button>
+  <button id="selclose" title="閉じる" aria-label="閉じる"><svg><use href="#i-x"/></svg></button>
+</div>
+<div id="toast"></div>
+
+<div id="bottom">
+  <div><span class="lab">現在地</span><span class="val num" id="b-latlng">- , -</span></div>
+  <div><span class="lab">精度</span><span class="val num" id="b-acc">-</span></div>
+  <div><span class="lab">MGRS（現在地）</span><span class="val big num" id="b-mgrs">-</span></div>
+  <div><span class="lab">MGRS（中央照準）</span><span class="val num" id="b-mgrs-c">-</span></div>
+  <div><span class="lab">方位／速度</span><span class="val num" id="b-hdg">- / -</span></div>
+  <div><span class="lab">味方</span><span class="val num" id="b-allies">0</span></div>
+  <div><span class="lab">接続</span><span class="val" id="b-conn">-</span></div>
+</div>
+
+<div id="setup"><div class="card">
+  <h2>ODi GPS MAP</h2>
+  <p id="setupmsg">味方の位置共有のため、ニックネームとチームを確認します。位置は自チーム（本部は両チーム）にだけ配信され、サーバーに保存されません。</p>
+  <label>ニックネーム</label><input id="s-name" maxlength="20" autocomplete="off">
+  <label>チーム</label><select id="s-team"><option value="A">A</option><option value="B">B</option></select>
+  <label id="s-passlab">参加者パスワード（設定されている場合）</label><input id="s-pass" type="password" autocomplete="off">
+  <button class="wide" id="s-go">開始</button>
+  <p>© 2026 ODi All Rights Reserved.<br>QRコードは株式会社デンソーウェーブの登録商標です。記載の会社名・製品名は各権利者の商標または登録商標です。<br>また、本アプリは非公式の私的利用向けツールであり、機器メーカーおよび関係各社とは関係ありません。</p>
+</div></div>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const D2R=Math.PI/180, R2D=180/Math.PI;
+// ---------- UTM / MGRS (WGS84) ----------
+function latLngToUtm(lat,lng){
+  const a=6378137,f=1/298.257223563,k0=0.9996;
+  const e2=f*(2-f),ep2=e2/(1-e2);
+  let zone=Math.floor((lng+180)/6)+1;
+  if(lat>=56&&lat<64&&lng>=3&&lng<12)zone=32;
+  if(lat>=72&&lat<84){if(lng>=0&&lng<9)zone=31;else if(lng>=9&&lng<21)zone=33;else if(lng>=21&&lng<33)zone=35;else if(lng>=33&&lng<42)zone=37;}
+  const lng0=(zone-1)*6-180+3;
+  const phi=lat*D2R,lam=(lng-lng0)*D2R;
+  const sinp=Math.sin(phi),cosp=Math.cos(phi),tanp=Math.tan(phi);
+  const N=a/Math.sqrt(1-e2*sinp*sinp),T=tanp*tanp,C=ep2*cosp*cosp,A=cosp*lam;
+  const e4=e2*e2,e6=e4*e2;
+  const M=a*((1-e2/4-3*e4/64-5*e6/256)*phi-(3*e2/8+3*e4/32+45*e6/1024)*Math.sin(2*phi)
+    +(15*e4/256+45*e6/1024)*Math.sin(4*phi)-(35*e6/3072)*Math.sin(6*phi));
+  let x=k0*N*(A+(1-T+C)*A*A*A/6+(5-18*T+T*T+72*C-58*ep2)*Math.pow(A,5)/120)+500000;
+  let y=k0*(M+N*tanp*(A*A/2+(5-T+9*C+4*C*C)*Math.pow(A,4)/24
+    +(61-58*T+T*T+600*C-330*ep2)*Math.pow(A,6)/720));
+  if(lat<0)y+=10000000;
+  return {zone,easting:x,northing:y};
+}
+const MGRS_BANDS='CDEFGHJKLMNPQRSTUVWX';
+function mgrs(lat,lng,digits){
+  digits=digits==null?5:digits;
+  if(lat<-80||lat>84)return '-';
+  const u=latLngToUtm(lat,lng);
+  const band=MGRS_BANDS[clamp(Math.floor((lat+80)/8),0,19)];
+  const colSets=['ABCDEFGH','JKLMNPQR','STUVWXYZ'];
+  const col=colSets[(u.zone-1)%3][clamp(Math.floor(u.easting/100000)-1,0,7)];
+  const rowLetters='ABCDEFGHJKLMNPQRSTUV';
+  let rowIdx=Math.floor(u.northing/100000)%20;
+  if(u.zone%2===0)rowIdx=(rowIdx+5)%20;
+  const row=rowLetters[rowIdx];
+  const scale=Math.pow(10,5-digits);
+  const e=String(Math.floor((u.easting%100000)/scale)).padStart(digits,'0');
+  const n=String(Math.floor((u.northing%100000)/scale)).padStart(digits,'0');
+  return u.zone+band+' '+col+row+' '+e+' '+n;
+}
+function haversine(a,b,c,d){const p=Math.PI/180;const h=Math.sin((c-a)*p/2)**2+Math.cos(a*p)*Math.cos(c*p)*Math.sin((d-b)*p/2)**2;return 12742000*Math.asin(Math.sqrt(h));}
+function bearing(a,b,c,d){const p=Math.PI/180;const y=Math.sin((d-b)*p)*Math.cos(c*p);const x=Math.cos(a*p)*Math.sin(c*p)-Math.sin(a*p)*Math.cos(c*p)*Math.cos((d-b)*p);return (Math.atan2(y,x)*180/Math.PI+360)%360;}
+
+// ---------- state ----------
+const qs=new URLSearchParams(location.search);
+const HQ=qs.get('hq')==='1';
+let center={lat:35.681236,lng:139.767125}, zoom=17, follow=true, layer='photo';
+let me=null;               // {lat,lng,acc,heading,speed,ts}
+let compassHdg=null;
+let meshM=Number(localStorage.getItem('odi-map-mesh'))||10;
+let markMode=false, casRadius=30, selected=null; // {kind:'mark'|'ally'|'cas',id}
+const allies=new Map();    // key -> pos (server-filtered: own team, HQ both)
+const marks=new Map();     // id -> mark (own team, HQ both)
+const casReqs=new Map();   // id -> cas request
+let myKey=null,myTeam=localStorage.getItem('odi-team')||'A',myName=localStorage.getItem('odi-name')||'';
+const cv=$('map'),ctx=cv.getContext('2d');
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;draw();}
+addEventListener('resize',resize);
+
+// ---------- projection (Web Mercator) ----------
+function worldPx(lat,lng,z){const s=256*Math.pow(2,z);
+  return {x:(lng+180)/360*s,y:(1-Math.asinh(Math.tan(lat*D2R))/Math.PI)/2*s};}
+function pxToLatLng(x,y,z){const s=256*Math.pow(2,z);
+  return {lng:x/s*360-180,lat:Math.atan(Math.sinh(Math.PI*(1-2*y/s)))*R2D};}
+function toScreen(lat,lng){const c=worldPx(center.lat,center.lng,zoom),p=worldPx(lat,lng,zoom);
+  return {x:p.x-c.x+W/2,y:p.y-c.y+H/2};}
+function fromScreen(x,y){const c=worldPx(center.lat,center.lng,zoom);
+  return pxToLatLng(c.x+x-W/2,c.y+y-H/2,zoom);}
+function metersPerPx(lat){return 156543.03392*Math.cos(lat*D2R)/Math.pow(2,zoom);}
+
+// ---------- tiles: GSI (国土地理院) ----------
+// std = 標準地図 (illustration), seamlessphoto = 全国最新写真 (aerial).
+// Real-time loading with attribution; see 地理院タイル一覧 terms.
+const TILE_URL={map:'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png',
+  photo:'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'};
+const tileCache=new Map();
+function tileImg(z,x,y){
+  const key=layer+'/'+z+'/'+x+'/'+y;
+  let t=tileCache.get(key);
+  if(t)return t;
+  t={img:new Image(),ok:false};
+  t.img.crossOrigin='anonymous';
+  t.img.onload=()=>{t.ok=true;draw();};
+  t.img.onerror=()=>{t.err=true;};
+  t.img.src=TILE_URL[layer].replace('{z}',z).replace('{x}',x).replace('{y}',y);
+  if(tileCache.size>400)tileCache.clear();
+  tileCache.set(key,t);return t;
+}
+function drawTiles(){
+  const tz=clamp(Math.round(zoom),14,18),scale=Math.pow(2,zoom-tz),ts=256*scale;
+  const c=worldPx(center.lat,center.lng,tz);
+  const x0=Math.floor((c.x-W/2/scale)/256),x1=Math.floor((c.x+W/2/scale)/256);
+  const y0=Math.floor((c.y-H/2/scale)/256),y1=Math.floor((c.y+H/2/scale)/256);
+  const max=Math.pow(2,tz);
+  for(let ty=y0;ty<=y1;ty++)for(let tx=x0;tx<=x1;tx++){
+    if(ty<0||ty>=max)continue;
+    const wx=((tx%max)+max)%max;
+    const t=tileImg(tz,wx,ty);
+    const sx=(tx*256-c.x)*scale+W/2,sy=(ty*256-c.y)*scale+H/2;
+    if(t.ok)ctx.drawImage(t.img,sx,sy,ts+1,ts+1);
+    else{ctx.fillStyle='#181818';ctx.fillRect(sx,sy,ts,ts);}
+  }
+}
+// mesh aligned to UTM easting/northing so it matches the MGRS grid
+function drawMesh(){
+  const mpp=metersPerPx(center.lat);
+  if(meshM/mpp<7)return; // too dense to read at this zoom
+  const u=latLngToUtm(center.lat,center.lng);
+  const halfW=W/2*mpp,halfH=H/2*mpp;
+  ctx.lineWidth=1;ctx.font='10px system-ui';ctx.textAlign='left';
+  const eStart=Math.floor((u.easting-halfW)/meshM)*meshM;
+  for(let e=eStart;e<u.easting+halfW;e+=meshM){
+    const x=W/2+(e-u.easting)/mpp;
+    const major=Math.round(e/meshM)%10===0;
+    ctx.strokeStyle=major?'rgba(255,165,0,.55)':'rgba(255,255,255,.22)';
+    ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+    if(major){ctx.fillStyle='rgba(255,200,120,.95)';ctx.fillText(String(Math.round(e%100000)).padStart(5,'0'),x+2,64);}
+  }
+  const nStart=Math.floor((u.northing-halfH)/meshM)*meshM;
+  for(let n=nStart;n<u.northing+halfH;n+=meshM){
+    const y=H/2-(n-u.northing)/mpp;
+    const major=Math.round(n/meshM)%10===0;
+    ctx.strokeStyle=major?'rgba(255,165,0,.55)':'rgba(255,255,255,.22)';
+    ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();
+    if(major){ctx.fillStyle='rgba(255,200,120,.95)';ctx.fillText(String(Math.round(n%100000)).padStart(5,'0'),66,y-3);}
+  }
+}
+function teamColor(t){return t==='B'?'#37b6ff':'#ffa500';}
+function label(x,y,text,color){
+  ctx.font='700 13px system-ui';ctx.textAlign='center';
+  const w=ctx.measureText(text).width+12;
+  ctx.fillStyle='rgba(0,0,0,.72)';
+  ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x-w/2,y-30,w,19,6);else ctx.rect(x-w/2,y-30,w,19);ctx.fill();
+  ctx.fillStyle=color||'#fff';ctx.fillText(text,x,y-16);
+}
+function drawPerson(p,isMe){
+  const s=toScreen(p.lat,p.lng);if(s.x<-60||s.x>W+60||s.y<-60||s.y>H+60)return;
+  const mpp=metersPerPx(p.lat),stale=Date.now()-(p.ts||0)>20000;
+  ctx.save();if(stale)ctx.globalAlpha=.45;
+  if(p.acc){ctx.beginPath();ctx.arc(s.x,s.y,Math.max(4,p.acc/mpp),0,7);
+    ctx.fillStyle=isMe?'rgba(255,165,0,.16)':'rgba(55,182,255,.14)';ctx.fill();
+    ctx.strokeStyle=isMe?'rgba(255,165,0,.7)':'rgba(55,182,255,.7)';ctx.stroke();}
+  const hdg=isMe?(compassHdg!=null?compassHdg:p.heading):p.heading;
+  ctx.translate(s.x,s.y);
+  if(hdg!=null&&isFinite(hdg)){ctx.rotate(hdg*D2R);
+    ctx.beginPath();ctx.moveTo(0,-17);ctx.lineTo(6,-4);ctx.lineTo(-6,-4);ctx.closePath();
+    ctx.fillStyle=teamColor(p.team);ctx.fill();}
+  ctx.beginPath();ctx.arc(0,0,isMe?8:7,0,7);
+  ctx.fillStyle=teamColor(p.team);ctx.fill();ctx.lineWidth=2.5;ctx.strokeStyle='#fff';ctx.stroke();
+  ctx.restore();
+  label(s.x,s.y,(isMe?'自分 ':'' )+(p.name||'')+(stale?'（古い）':''),teamColor(p.team));
+}
+function drawMark(m){
+  const s=toScreen(m.lat,m.lng);if(s.x<-60||s.x>W+60||s.y<-60||s.y>H+60)return;
+  const sel=selected&&selected.kind==='mark'&&selected.id===m.id;
+  ctx.save();ctx.translate(s.x,s.y);
+  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-8,-20);ctx.lineTo(8,-20);ctx.closePath();
+  ctx.fillStyle=sel?'#fff':teamColor(m.team);ctx.fill();ctx.strokeStyle='#000';ctx.stroke();
+  ctx.beginPath();ctx.arc(0,-20,4,0,7);ctx.fillStyle='#000';ctx.fill();ctx.restore();
+  label(s.x,s.y-14,m.label||'マーク',teamColor(m.team));
+}
+function drawCas(c){
+  const s=toScreen(c.lat,c.lng),mpp=metersPerPx(c.lat);
+  ctx.save();ctx.beginPath();ctx.arc(s.x,s.y,c.radius/mpp,0,7);
+  ctx.fillStyle='rgba(255,69,58,.16)';ctx.fill();
+  ctx.strokeStyle='#ff453a';ctx.lineWidth=2;ctx.setLineDash([8,6]);ctx.stroke();ctx.restore();
+  ctx.strokeStyle='#ff453a';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(s.x-12,s.y);ctx.lineTo(s.x+12,s.y);
+  ctx.moveTo(s.x,s.y-12);ctx.lineTo(s.x,s.y+12);ctx.stroke();
+  label(s.x,s.y,'CAS '+(c.name||'')+' R'+c.radius+'m','#ff8a80');
+}
+function draw(){
+  if(!W)return;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.fillStyle='#111';ctx.fillRect(0,0,W,H);
+  drawTiles();drawMesh();
+  for(const c of casReqs.values())drawCas(c);
+  for(const m of marks.values())drawMark(m);
+  for(const p of allies.values())if(p.key!==myKey)drawPerson(p,false);
+  if(me)drawPerson({...me,name:myName,team:myTeam},true);
+  // center crosshair (CAS / marking aim)
+  ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=1.6;
+  ctx.beginPath();ctx.arc(W/2,H/2,13,0,7);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(W/2-20,H/2);ctx.lineTo(W/2-6,H/2);
+  ctx.moveTo(W/2+6,H/2);ctx.lineTo(W/2+20,H/2);
+  ctx.moveTo(W/2,H/2-20);ctx.lineTo(W/2,H/2-6);
+  ctx.moveTo(W/2,H/2+6);ctx.lineTo(W/2,H/2+20);ctx.stroke();
+  updateBottom();updateScale();
+}
+function updateScale(){
+  const mpp=metersPerPx(center.lat);
+  const target=110*mpp,pow=Math.pow(10,Math.floor(Math.log10(target)));
+  let nice=pow;for(const m of[1,2,5,10])if(m*pow<=target)nice=m*pow;
+  $('scalebar').style.width=(nice/mpp)+'px';
+  $('scalelab').textContent=nice>=1000?(nice/1000)+' km':nice+' m';
+}
+let toastTimer=null;
+function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block';
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',2600);}
+function fmtHdg(h){return h==null||!isFinite(h)?'---°':String(Math.round((h%360+360)%360)).padStart(3,'0')+'°';}
+function updateBottom(){
+  $('b-mgrs-c').textContent=mgrs(center.lat,center.lng);
+  if(me){
+    $('b-latlng').textContent=me.lat.toFixed(6)+', '+me.lng.toFixed(6);
+    $('b-acc').textContent='±'+Math.round(me.acc||0)+' m';
+    $('b-mgrs').textContent=mgrs(me.lat,me.lng);
+    const h=compassHdg!=null?compassHdg:me.heading;
+    $('b-hdg').textContent=fmtHdg(h)+' / '+(me.speed!=null&&isFinite(me.speed)?(me.speed*3.6).toFixed(1)+' km/h':'-');
+  }
+  $('b-allies').textContent=String([...allies.values()].filter(p=>p.key!==myKey).length);
+  const h=compassHdg!=null?compassHdg:(me?me.heading:null);
+  $('hdgtxt').textContent=fmtHdg(h);
+  $('dial').setAttribute('transform','rotate('+(-(h||0))+' 50 50)');
+}
+function setStatus(html){$('status').innerHTML=html;}
+
+// ---------- GPS ----------
+let firstFix=true,lastSent=0,lastSentPos=null;
+function startGps(){
+  if(!navigator.geolocation){setStatus('この端末は位置情報を取得できません');return;}
+  navigator.geolocation.watchPosition(pos=>{
+    const c=pos.coords;
+    me={lat:c.latitude,lng:c.longitude,acc:c.accuracy,heading:c.heading,speed:c.speed,ts:pos.timestamp};
+    if(firstFix){firstFix=false;center={lat:me.lat,lng:me.lng};}
+    if(follow)center={lat:me.lat,lng:me.lng};
+    setStatus('<b>'+(HQ?'本部':myTeam+'チーム')+'</b> '+(myName||'')+'　精度 ±'+Math.round(c.accuracy)+'m');
+    maybeSendPos();draw();
+  },err=>{
+    const names={1:'位置情報が許可されていません',2:'位置を取得できません',3:'位置取得が時間切れです'};
+    setStatus(names[err.code]||'位置情報エラー');
+  },{enableHighAccuracy:true,timeout:20000,maximumAge:1000});
+}
+function maybeSendPos(){
+  if(!me||!ws||ws.readyState!==1||!joinedMap)return;
+  const now=Date.now();
+  const moved=lastSentPos?haversine(lastSentPos.lat,lastSentPos.lng,me.lat,me.lng):999;
+  if(now-lastSent<2000&&moved<3)return;
+  lastSent=now;lastSentPos={lat:me.lat,lng:me.lng};
+  sendWs({type:'pos',lat:me.lat,lng:me.lng,acc:me.acc,heading:compassHdg!=null?compassHdg:me.heading,ts:me.ts});
+}
+// ---------- compass ----------
+function onOrient(e){
+  let h=null;
+  if(typeof e.webkitCompassHeading==='number')h=e.webkitCompassHeading;
+  else if(e.absolute&&typeof e.alpha==='number')h=360-e.alpha;
+  else if(typeof e.alpha==='number'&&compassHdg===null)h=360-e.alpha;
+  if(h!=null&&isFinite(h)){compassHdg=(h%360+360)%360;updateBottom();
+    if(me)draw();}
+}
+addEventListener('deviceorientationabsolute',onOrient);
+addEventListener('deviceorientation',onOrient);
+$('compass').addEventListener('click',async()=>{
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
+      const r=await DeviceOrientationEvent.requestPermission();
+      toast(r==='granted'?'方位センサーを許可しました':'方位センサーが許可されませんでした');
+    }else toast('方位センサーは自動で取得します');
+  }catch(e){toast('方位センサーを使えません');}
+});
+
+// ---------- gestures: pan / pinch / tap ----------
+const pointers=new Map();let pinchD=0,downAt=0,downXY=null,moved=false;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===1){downAt=Date.now();downXY={x:e.clientX,y:e.clientY};moved=false;}
+  if(pointers.size===2){const p=[...pointers.values()];
+    pinchD=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);moved=true;}
+});
+cv.addEventListener('pointermove',e=>{
+  const prev=pointers.get(e.pointerId);if(!prev)return;
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===2){
+    const p=[...pointers.values()],d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+    if(pinchD>0)zoom=clamp(zoom+Math.log2(d/pinchD),14,20);
+    pinchD=d;draw();return;
+  }
+  const dx=e.clientX-prev.x,dy=e.clientY-prev.y;
+  if(downXY&&Math.hypot(e.clientX-downXY.x,e.clientY-downXY.y)>7)moved=true;
+  if(moved){follow=false;$('b-follow').classList.remove('on');
+    center=fromScreen(W/2-dx,H/2-dy);draw();}
+});
+function endPointer(e){
+  const wasTap=pointers.size===1&&!moved&&Date.now()-downAt<450;
+  pointers.delete(e.pointerId);pinchD=0;
+  if(wasTap)onTap(e.clientX,e.clientY);
+}
+cv.addEventListener('pointerup',endPointer);
+cv.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);pinchD=0;});
+cv.addEventListener('wheel',e=>{e.preventDefault();
+  zoom=clamp(zoom+(e.deltaY<0?.35:-.35),14,20);draw();},{passive:false});
+function onTap(x,y){
+  const ll=fromScreen(x,y);
+  if(markMode){
+    markMode=false;$('b-mark').classList.remove('on');
+    sendWs({type:'mark',lat:ll.lat,lng:ll.lng});
+    toast('マークを置きました（味方と共有）');return;
+  }
+  // select nearest mark / ally within 34px
+  let best=null,bd=34;
+  for(const m of marks.values()){const s=toScreen(m.lat,m.lng);
+    const d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;best={kind:'mark',id:m.id,obj:m};}}
+  for(const p of allies.values()){if(p.key===myKey)continue;const s=toScreen(p.lat,p.lng);
+    const d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;best={kind:'ally',id:p.key,obj:p};}}
+  if(best){selected=best;showSel();}
+  else{selected=null;$('selinfo').classList.remove('show');}
+  draw();
+}
+function showSel(){
+  if(!selected)return;const o=selected.obj;
+  let txt=(selected.kind==='mark'?(o.label||'マーク'):o.name)+'　'+mgrs(o.lat,o.lng);
+  if(me)txt+='　'+Math.round(haversine(me.lat,me.lng,o.lat,o.lng))+'m / '+fmtHdg(bearing(me.lat,me.lng,o.lat,o.lng));
+  $('seltext').textContent=txt;
+  $('seldel').style.display=selected.kind==='mark'?'flex':'none';
+  $('selinfo').classList.add('show');
+}
+$('selclose').addEventListener('click',()=>{selected=null;$('selinfo').classList.remove('show');draw();});
+$('seldel').addEventListener('click',()=>{
+  if(selected&&selected.kind==='mark')sendWs({type:'markDelete',id:selected.id});
+  selected=null;$('selinfo').classList.remove('show');});
+
+// ---------- controls ----------
+$('b-zin').addEventListener('click',()=>{zoom=clamp(zoom+.5,14,20);draw();});
+$('b-zout').addEventListener('click',()=>{zoom=clamp(zoom-.5,14,20);draw();});
+$('b-follow').addEventListener('click',()=>{
+  follow=true;$('b-follow').classList.add('on');
+  if(me)center={lat:me.lat,lng:me.lng};draw();});
+$('b-layer').addEventListener('click',()=>{
+  layer=layer==='photo'?'map':'photo';
+  $('b-layer').innerHTML='<svg><use href="#i-'+(layer==='photo'?'satellite':'map')+'"/></svg>';
+  toast(layer==='photo'?'衛星写真（空中写真）':'イラスト地図');draw();});
+$('b-mark').addEventListener('click',()=>{
+  markMode=!markMode;$('b-mark').classList.toggle('on',markMode);
+  toast(markMode?'地図をタップしてマークを置く':'マーキングをやめた');});
+function setMesh(m){meshM=clamp(Math.round(m)||1,1,1000);
+  localStorage.setItem('odi-map-mesh',String(meshM));
+  $('meshval').textContent=meshM+'m';$('meshnum').textContent=meshM+' m';
+  document.querySelectorAll('#meshchips .chip').forEach(c=>
+    c.classList.toggle('on',Number(c.dataset.m)===meshM));draw();}
+for(const m of[1,2,5,10,20,50,100]){
+  const b=document.createElement('button');b.className='chip';b.dataset.m=m;b.textContent=m+'m';
+  b.addEventListener('click',()=>setMesh(m));$('meshchips').appendChild(b);}
+$('meshchip').addEventListener('click',()=>$('meshpop').classList.toggle('show'));
+$('meshclose').addEventListener('click',()=>$('meshpop').classList.remove('show'));
+$('meshminus').addEventListener('click',()=>setMesh(meshM-1));
+$('meshplus').addEventListener('click',()=>setMesh(meshM+1));
+for(const r of[10,20,30,50,100]){
+  const b=document.createElement('button');b.className='chip'+(r===casRadius?' on':'');
+  b.textContent='半径'+r+'m';
+  b.addEventListener('click',()=>{casRadius=r;
+    document.querySelectorAll('#caschips .chip').forEach(c=>c.classList.remove('on'));
+    b.classList.add('on');updateCasPop();});
+  $('caschips').appendChild(b);}
+function updateCasPop(){
+  $('cascoord').textContent=mgrs(center.lat,center.lng);
+  let d='目標は画面中央の照準。地図を動かして合わせてください。要請は本部と味方に送られます（判定は本部確認）。';
+  if(me)d+=' 自分から '+Math.round(haversine(me.lat,me.lng,center.lat,center.lng))+'m / '
+    +fmtHdg(bearing(me.lat,me.lng,center.lat,center.lng))+'、GPS精度 ±'+Math.round(me.acc||0)+'m。';
+  $('casdetail').textContent=d;
+}
+$('b-cas').addEventListener('click',()=>{updateCasPop();$('caspop').classList.toggle('show');});
+$('casclose').addEventListener('click',()=>$('caspop').classList.remove('show'));
+$('cassend').addEventListener('click',()=>{
+  sendWs({type:'cas',lat:center.lat,lng:center.lng,radius:casRadius});
+  $('caspop').classList.remove('show');
+  toast('CAS要請を送りました '+mgrs(center.lat,center.lng));});
+setInterval(()=>{if($('caspop').classList.contains('show'))updateCasPop();
+  // stale ally shading refresh
+  draw();},5000);
+
+// ---------- server (map-only connection; does not displace the
+// participant screen's connection or create a player record) ----------
+let ws=null,joinedMap=false,pingTimer=null;
+let clientId=localStorage.getItem('odi-client-id');
+if(!clientId){clientId=(crypto.randomUUID?crypto.randomUUID():
+  'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,10));
+  localStorage.setItem('odi-client-id',clientId);}
+const serverUrl=qs.get('server')||localStorage.getItem('odi-server')
+  ||(location.hostname==='localhost'?'ws://localhost:8787/ws':'wss://odi-server.oda-airsoft.workers.dev/ws');
+function sendWs(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o));}
+function connect(){
+  if(ws){ws.onclose=null;try{ws.close();}catch(e){}}
+  clearInterval(pingTimer);joinedMap=false;
+  $('b-conn').textContent='接続中';
+  ws=new WebSocket(serverUrl);
+  ws.onopen=()=>{
+    if(HQ)sendWs({type:'join',role:'maphq',pass:localStorage.getItem('odi-hq-pass')||''});
+    else sendWs({type:'join',role:'map',clientId,name:myName,team:myTeam,
+      pass:localStorage.getItem('odi-player-pass')||''});
+    pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);
+  };
+  ws.onclose=()=>{joinedMap=false;$('b-conn').textContent='切断';
+    clearInterval(pingTimer);setTimeout(connect,3000);};
+  ws.onerror=()=>{$('b-conn').textContent='エラー';};
+  ws.onmessage=ev=>{
+    let m;try{m=JSON.parse(ev.data);}catch(e){return;}
+    if(m.type==='mapJoined'){joinedMap=true;myKey=m.key;
+      if(m.team)myTeam=m.team;if(m.name)myName=m.name;
+      $('b-conn').textContent=HQ?'本部':'接続中';
+      allies.clear();marks.clear();casReqs.clear();
+      for(const p of m.positions||[])allies.set(p.key,p);
+      for(const k of m.marks||[])marks.set(k.id,k);
+      for(const c of m.cas||[])casReqs.set(c.id,c);
+      lastSent=0;maybeSendPos();draw();}
+    else if(m.type==='pos'){allies.set(m.pos.key,m.pos);draw();}
+    else if(m.type==='posRemove'){allies.delete(m.key);draw();}
+    else if(m.type==='mark'){marks.set(m.mark.id,m.mark);draw();}
+    else if(m.type==='markDelete'){marks.delete(m.id);draw();}
+    else if(m.type==='cas'){casReqs.set(m.cas.id,m.cas);
+      toast('CAS要請 '+(m.cas.name||'')+' '+mgrs(m.cas.lat,m.cas.lng)+' R'+m.cas.radius+'m');draw();}
+    else if(m.type==='mapClear'){marks.clear();casReqs.clear();draw();}
+    else if(m.type==='joinRejected'||m.type==='auth'&&m.ok===false){
+      joinedMap=false;$('b-conn').textContent='要パスワード';
+      showSetup(HQ?'本部パスワードを入力してください':'参加者パスワードが違うか、待機部屋がクローズ中です');}
+  };
+}
+// ---------- setup ----------
+function showSetup(msg){
+  if(msg)$('setupmsg').textContent=msg;
+  $('s-name').value=myName;$('s-team').value=myTeam;
+  $('s-passlab').textContent=HQ?'本部パスワード':'参加者パスワード（設定されている場合）';
+  $('s-pass').value=HQ?(localStorage.getItem('odi-hq-pass')||'')
+    :(localStorage.getItem('odi-player-pass')||'');
+  $('setup').classList.add('show');
+}
+$('s-go').addEventListener('click',()=>{
+  myName=$('s-name').value.trim()||(HQ?'本部':'no-name');
+  myTeam=$('s-team').value==='B'?'B':'A';
+  if(!HQ){localStorage.setItem('odi-name',myName);localStorage.setItem('odi-team',myTeam);
+    if($('s-pass').value)localStorage.setItem('odi-player-pass',$('s-pass').value);}
+  else if($('s-pass').value)localStorage.setItem('odi-hq-pass',$('s-pass').value);
+  $('setup').classList.remove('show');
+  connect();startGps();
+});
+// ---------- init ----------
+setMesh(meshM);
+resize();
+try{navigator.wakeLock&&navigator.wakeLock.request('screen');}catch(e){}
+if(HQ&&!localStorage.getItem('odi-hq-pass')){showSetup('本部として両チームの位置を見ます。本部パスワードを入力してください。');}
+else if(!HQ&&!myName){showSetup();}
+else{connect();startGps();}
+</script>
+</body>
+</html>

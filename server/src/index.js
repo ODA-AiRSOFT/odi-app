@@ -248,6 +248,14 @@ export class GameRoom {
     this.droneTimers = new Map(); // team -> auto-stop timer
     this.autoResetTimer = null; // v103: end -> automatic reset
     this.autoResetAt = null; // v104: epoch ms, for HQ countdown label
+    // v107 GPS map (gps-map.html): memory-only positions / marks / CAS
+    // requests from map-only connections. Never persisted, never sent
+    // to the enemy team (HQ map sees both). Separate from player
+    // records so opening the map cannot displace the game connection.
+    this.positions = new Map(); // key -> {key,name,team,lat,lng,acc,heading,ts}
+    this.mapMarks = new Map();  // id -> {id,team,name,label,lat,lng,ts}
+    this.casReqs = new Map();   // id -> {id,team,name,lat,lng,radius,ts}
+    this.mapSeq = 0;
     this.rolesV80Migrated = false;
     // restore persisted master data before serving any request; seed
     // defaults into storage only when nothing has been saved yet
@@ -694,6 +702,33 @@ export class GameRoom {
   }
   broadcastState() { this.broadcast(this.publicState()); }
 
+  // ---- v107 GPS map ----
+  // Audience for one team's map data: that team's map connections plus
+  // the HQ map. Player/HQ game connections never receive positions.
+  mapAudience(team) {
+    const out = [];
+    for (const [ws, c] of this.clients) {
+      if (c.role === 'maphq') out.push(ws);
+      else if (c.role === 'map' && c.team === team) out.push(ws);
+    }
+    return out;
+  }
+  mapSend(team, obj) { for (const ws of this.mapAudience(team)) this.send(ws, obj); }
+  mapSnapshot(team) { // team null = HQ (both teams)
+    const ok = t => team === null || t === team;
+    return {
+      positions: [...this.positions.values()].filter(p => ok(p.team)),
+      marks: [...this.mapMarks.values()].filter(m => ok(m.team)),
+      cas: [...this.casReqs.values()].filter(c => ok(c.team)),
+    };
+  }
+  clearMapData() {
+    this.mapMarks.clear(); this.casReqs.clear();
+    for (const ws of this.mapAudience('A')) this.send(ws, { type: 'mapClear' });
+    for (const ws of this.mapAudience('B'))
+      if (!this.mapAudience('A').includes(ws)) this.send(ws, { type: 'mapClear' });
+  }
+
   allocId(team, exceptKey) {
     const used = new Set([...this.players.values()]
       .filter(p => p.team === team && p.key !== exceptKey)
@@ -978,6 +1013,38 @@ export class GameRoom {
     }
 
     if (msg.type === 'join') {
+      // v107: GPS map connections. Authenticated like players/HQ but
+      // kept apart from player records: no record is created and the
+      // participant screen's connection is never displaced.
+      if (msg.role === 'maphq') {
+        if (!this.env.HQ_PASS || String(msg.pass || '') !== this.env.HQ_PASS) {
+          conn.role = null;
+          this.send(ws, { type: 'auth', ok: false });
+          return;
+        }
+        conn.role = 'maphq'; conn.key = 'maphq'; conn.team = null;
+        this.send(ws, { type: 'mapJoined', key: 'maphq', team: null, name: '本部', ...this.mapSnapshot(null) });
+        return;
+      }
+      if (msg.role === 'map') {
+        if (!(await this.playerPassOk(msg.pass))) {
+          conn.role = null; conn.key = null;
+          this.send(ws, { type: 'joinRejected', reason: 'pass', roomOpen: this.roomOpen, ...this.accessInfo() });
+          return;
+        }
+        const clientId = typeof msg.clientId === 'string' && msg.clientId
+          ? msg.clientId.slice(0, 64) : null;
+        const rec = clientId ? this.players.get(clientId) : null;
+        // An existing player record is authoritative for name/team;
+        // otherwise the map-only identity is taken as declared (same
+        // trust level as joining the game: player password required).
+        conn.role = 'map';
+        conn.key = rec ? rec.key : 'map:' + (clientId || Math.random().toString(36).slice(2, 10));
+        conn.team = rec ? rec.team : (msg.team === 'B' ? 'B' : 'A');
+        conn.name = rec ? rec.name : String(msg.name || 'no-name').slice(0, 20);
+        this.send(ws, { type: 'mapJoined', key: conn.key, team: conn.team, name: conn.name, ...this.mapSnapshot(conn.team) });
+        return;
+      }
       if (msg.role === 'hq') {
         if (!this.env.HQ_PASS || String(msg.pass || '') !== this.env.HQ_PASS) {
           conn.role = null;
@@ -1321,6 +1388,58 @@ export class GameRoom {
       return;
     }
 
+    // v107: GPS map messages (map / HQ-map connections only)
+    if (msg.type === 'pos' || msg.type === 'mark' ||
+        msg.type === 'markDelete' || msg.type === 'cas') {
+      if (conn.role !== 'map' && conn.role !== 'maphq') return;
+      const lat = Number(msg.lat), lng = Number(msg.lng);
+      const validLL = Number.isFinite(lat) && Number.isFinite(lng) &&
+        Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+      if (msg.type === 'pos') {
+        if (conn.role !== 'map' || !validLL) return;
+        const now = Date.now();
+        if (conn.lastPosAt && now - conn.lastPosAt < 1000) return; // throttle
+        conn.lastPosAt = now;
+        const pos = {
+          key: conn.key, name: conn.name, team: conn.team, lat, lng,
+          acc: Number.isFinite(Number(msg.acc)) ? Math.max(0, Math.min(10000, Number(msg.acc))) : null,
+          heading: Number.isFinite(Number(msg.heading)) ? Number(msg.heading) : null,
+          ts: now,
+        };
+        this.positions.set(conn.key, pos);
+        this.mapSend(conn.team, { type: 'pos', pos });
+        return;
+      }
+      if (msg.type === 'mark') {
+        if (!validLL) return;
+        const team = conn.role === 'maphq' ? (msg.team === 'B' ? 'B' : 'A') : conn.team;
+        if (this.mapMarks.size >= 200) return;
+        const n = [...this.mapMarks.values()].filter(m => m.team === team).length + 1;
+        const mark = { id: 'm' + (++this.mapSeq), team, name: conn.name || '本部',
+          label: 'M' + n, lat, lng, ts: Date.now() };
+        this.mapMarks.set(mark.id, mark);
+        this.mapSend(team, { type: 'mark', mark });
+        return;
+      }
+      if (msg.type === 'markDelete') {
+        const mark = this.mapMarks.get(String(msg.id || ''));
+        if (!mark) return;
+        if (conn.role === 'map' && mark.team !== conn.team) return;
+        this.mapMarks.delete(mark.id);
+        this.mapSend(mark.team, { type: 'markDelete', id: mark.id });
+        return;
+      }
+      // cas: a request only -- no game effect; HQ confirms any判定
+      if (!validLL) return;
+      const team = conn.role === 'maphq' ? (msg.team === 'B' ? 'B' : 'A') : conn.team;
+      const cas = { id: 'c' + (++this.mapSeq), team, name: conn.name || '本部',
+        lat, lng, radius: Math.max(5, Math.min(500, Number(msg.radius) || 30)), ts: Date.now() };
+      this.casReqs.set(cas.id, cas);
+      if (this.casReqs.size > 50) this.casReqs.delete(this.casReqs.keys().next().value);
+      this.mapSend(team, { type: 'cas', cas });
+      return;
+    }
+
     if (conn.role !== 'player') return;
     const me = this.players.get(conn.key);
     if (!me) return;
@@ -1461,6 +1580,7 @@ export class GameRoom {
   // automatically; manual reset stays available for an immediate reset.
   resetGame() {
     clearTimeout(this.autoResetTimer); this.autoResetTimer = null; this.autoResetAt = null;
+    this.clearMapData(); // v107: marks / CAS requests do not carry over
     this.stopAllDrones('reset');
     this.droneUses = { A: 0, B: 0 };
     this.healTokens.clear();
@@ -1546,6 +1666,13 @@ export class GameRoom {
   onClose(ws) {
     const conn = this.clients.get(ws);
     this.clients.delete(ws);
+    // v107: map position disappears with its last map connection
+    if (conn && conn.role === 'map') {
+      const still = [...this.clients.values()]
+        .some(c => c.role === 'map' && c.key === conn.key);
+      if (!still && this.positions.delete(conn.key))
+        this.mapSend(conn.team, { type: 'posRemove', key: conn.key });
+    }
     if (conn && conn.role === 'player') {
       const p = this.players.get(conn.key);
       if (p) this.droneDownFor(p, 'disconnect');
