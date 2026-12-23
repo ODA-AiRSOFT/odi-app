@@ -934,21 +934,6 @@ export class GameRoom {
     this.broadcastState();
     this.checkWipe();
   }
-  // HQ bulk handling from the HQ map (mesh-cell selection)
-  casBulk(keys, mode) {
-    if (this.phase !== 'playing' || this.gameMode === 'nobt') return 0;
-    const targets = [...new Set(keys.map(String))]
-      .map(k => this.players.get(k))
-      .filter(p => p && p.inGame && p.status !== 'retired');
-    const m = mode === 'retire' ? 'retire'
-      : mode === 'random' ? (Math.random() < 0.5 ? 'retire' : 'injure')
-      : 'injure';
-    let n = 0;
-    for (const p of targets) if (this.casDamage(p, m, 1)) n++;
-    if (n) { this.broadcastState(); this.checkWipe(); }
-    return n;
-  }
-
   allocId(team, exceptKey) {
     const used = new Set([...this.players.values()]
       .filter(p => p.team === team && p.key !== exceptKey)
@@ -1621,7 +1606,7 @@ export class GameRoom {
     // v107: GPS map messages (map / HQ-map connections only)
     if (msg.type === 'pos' || msg.type === 'mark' ||
         msg.type === 'markDelete' || msg.type === 'cas' ||
-        msg.type === 'casCancel' || msg.type === 'casBulk') {
+        msg.type === 'casCancel') {
       if (conn.role !== 'map' && conn.role !== 'maphq') return;
       const lat = Number(msg.lat), lng = Number(msg.lng);
       const validLL = Number.isFinite(lat) && Number.isFinite(lng) &&
@@ -1703,14 +1688,6 @@ export class GameRoom {
           this.casStop(conn.role === 'maphq' ? 'hq' : 'requester');
           this.broadcastState();
         }
-        return;
-      }
-      // HQ bulk injury/retire/random for a mesh-cell selection
-      if (msg.type === 'casBulk') {
-        if (conn.role !== 'maphq') return;
-        const keys = Array.isArray(msg.keys) ? msg.keys.slice(0, 200) : [];
-        const n = this.casBulk(keys, String(msg.mode || 'injure'));
-        this.send(ws, { type: 'casBulkResult', ok: true, count: n });
         return;
       }
       return;

@@ -67,12 +67,8 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 #casbar{height:10px;background:#222;border-radius:5px;overflow:hidden}
 #casbar i{display:block;height:100%;background:var(--accent);width:0}
 #casmodal .coord{font-size:15px;margin-top:10px;word-break:break-all}
-#bulkpanel{position:fixed;right:10px;top:96px;z-index:8;width:230px;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none}
-#bulkpanel.show{display:block}
-#bulkpanel h3{margin:0 0 6px;font-size:14px}
-#bulkpanel .names{font-size:13px;color:var(--mut);line-height:1.6;max-height:120px;overflow:auto}
-#bulkpanel button{width:100%;height:42px;border-radius:10px;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:15px;margin-top:7px;cursor:pointer}
-#bulkpanel button.danger{background:#5a1611;border-color:#ff453a}
+#gpsbtn{position:fixed;left:50%;transform:translateX(-50%);bottom:150px;z-index:9;display:none;background:var(--accent);color:#000;border:none;border-radius:999px;padding:14px 22px;font-size:16px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.6)}
+#gpsbtn.show{display:block}
 .castypes{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}
 .castypes button{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:10px;padding:10px 6px;font-size:14px;cursor:pointer;text-align:left}
 .castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
@@ -161,15 +157,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
   <button class="wide" id="casmcancel" style="display:none;background:#ff453a;color:#fff">爆撃中止</button>
 </div></div>
 
-<div id="bulkpanel">
-  <h3>一括処理（このメッシュ）</h3>
-  <div class="names" id="bulknames">-</div>
-  <button id="bulkinjure">全員ケガ</button>
-  <button id="bulkretire" class="danger">全員退場</button>
-  <button id="bulkrandom">ケガ／退場ランダム</button>
-  <button id="bulkclose">閉じる</button>
-</div>
-
+<button id="gpsbtn">位置情報を許可してGPS開始</button>
 <div id="selinfo"><span id="seltext"></span>
   <button id="seldel" title="削除" aria-label="削除"><svg><use href="#i-trash"/></svg></button>
   <button id="selclose" title="閉じる" aria-label="閉じる"><svg><use href="#i-x"/></svg></button>
@@ -254,7 +242,7 @@ let markMode=false, selected=null; // {kind:'mark'|'ally',id}
 const CAS_NAMES={drone:'小型ドローン',mortar:'迫撃砲',fighter:'戦闘機ミサイル',gunship:'ガンシップ'};
 let casSettings=null,casActive=null,casSide=null,casMine=false;
 let casTypeSel='drone',casTeamSel='A',casUses={A:0,B:0},casCooldownUntil={A:0,B:0};
-let casAudio=null,casTick=null,bulkKeys=[];
+let casAudio=null,casTick=null;
 const allies=new Map();    // key -> pos (server-filtered: own team, HQ both)
 const marks=new Map();     // id -> mark (own team, HQ both)
 const casReqs=new Map();   // id -> cas request
@@ -431,9 +419,20 @@ function setStatus(html){$('status').innerHTML=html;}
 // that surfaces the stuck state with guidance, tap-to-retry from a
 // real gesture, detailed error text, low-accuracy fallback.
 let firstFix=true,lastSent=0,lastSentPos=null;
-let gpsWatchId=null,gpsTimer=null,gpsGot=false,gpsTriedLow=false;
+let gpsWatchId=null,gpsTimer=null,gpsGot=false,gpsSeq=0;
+// v110: Bluefy (WKWebView) never delivered a fix while Safari did.
+// Page-side suspects removed: v109 fired getCurrentPosition AND
+// watchPosition in parallel (two pending permission requests can
+// deadlock the WKWebView prompt) and queried Permissions API first.
+// Now strictly sequential: one coarse getCurrentPosition, then
+// watchPosition only after it answers. If nothing answers (the
+// WKWebView silent-hang when the host app lacks location usage
+// description / app-level permission), show a big tap button so
+// the retry starts from a real user gesture, with iOS Settings
+// guidance. The page cannot grant app-level permission itself.
+function gpsBtn(show){$('gpsbtn').classList.toggle('show',!!show);}
 function onGpsPos(pos){
-  gpsGot=true;clearTimeout(gpsTimer);
+  gpsGot=true;clearTimeout(gpsTimer);gpsBtn(false);
   const c=pos.coords;
   me={lat:c.latitude,lng:c.longitude,acc:c.accuracy,heading:c.heading,speed:c.speed,ts:pos.timestamp};
   if(firstFix){firstFix=false;center={lat:me.lat,lng:me.lng};}
@@ -443,40 +442,42 @@ function onGpsPos(pos){
 }
 function onGpsErr(err){
   clearTimeout(gpsTimer);
-  const names={1:'位置情報が許可されていません（設定でこのサイト／アプリの位置情報を許可してください）',
+  const names={1:'位置情報が許可されていません（iPhone設定＞プライバシーとセキュリティ＞位置情報サービスで、このブラウザAppを「このAppの使用中」＋正確な位置情報オン）',
     2:'位置を取得できません（電波の良い場所で再試行）',3:'位置取得が時間切れです'};
-  setStatus((names[err.code]||'位置情報エラー')+'　タップで再試行');
-  if((err.code===2||err.code===3)&&!gpsTriedLow){
-    gpsTriedLow=true;
-    try{navigator.geolocation.getCurrentPosition(onGpsPos,()=>{},
-      {enableHighAccuracy:false,timeout:15000,maximumAge:60000});}catch(e){}
-  }
+  setStatus((names[err.code]||'位置情報エラー'));
+  if(!me)gpsBtn(true);
+}
+function startWatch(seq){
+  if(seq!==gpsSeq||gpsWatchId!==null)return;
+  gpsWatchId=navigator.geolocation.watchPosition(onGpsPos,onGpsErr,
+    {enableHighAccuracy:true,timeout:20000,maximumAge:1000});
 }
 function startGps(){
   if(!navigator.geolocation){setStatus('この端末は位置情報を取得できません');return;}
+  const seq=++gpsSeq;
   if(gpsWatchId!==null){try{navigator.geolocation.clearWatch(gpsWatchId);}catch(e){}gpsWatchId=null;}
-  gpsGot=false;gpsTriedLow=false;
+  gpsGot=false;gpsBtn(false);
   setStatus('GPS取得中…（許可ダイアログが出たら許可）');
-  if(navigator.permissions&&navigator.permissions.query){
-    navigator.permissions.query({name:'geolocation'}).then(r=>{
-      if(r.state==='denied'&&!gpsGot)
-        setStatus('位置情報が許可されていません（設定で許可してください）　タップで再試行');
-    }).catch(()=>{});
-  }
-  // quick coarse/cached fix so the map centers even before GPS locks
-  try{navigator.geolocation.getCurrentPosition(onGpsPos,()=>{},
-    {enableHighAccuracy:false,timeout:8000,maximumAge:60000});}catch(e){}
-  gpsWatchId=navigator.geolocation.watchPosition(onGpsPos,onGpsErr,
-    {enableHighAccuracy:true,timeout:20000,maximumAge:1000});
+  // single coarse/cached fix first; watch starts only after it
+  // answers, so only one permission request is ever pending
+  try{navigator.geolocation.getCurrentPosition(
+    pos=>{if(seq!==gpsSeq)return;onGpsPos(pos);startWatch(seq);},
+    err=>{if(seq!==gpsSeq)return;
+      if(err.code===1){onGpsErr(err);return;}
+      startWatch(seq);},
+    {enableHighAccuracy:false,timeout:10000,maximumAge:60000});}
+  catch(e){startWatch(seq);}
   clearTimeout(gpsTimer);
   gpsTimer=setTimeout(()=>{
-    if(!gpsGot&&!me){
-      setStatus('GPS未取得：この表示をタップして再試行（位置情報の許可を確認）');
-      toast('GPSが取得できていません。上の表示をタップして再試行してください');
+    if(seq===gpsSeq&&!gpsGot&&!me){
+      setStatus('GPS未取得：下のボタンで再試行（許可が出ない場合はiPhone設定＞位置情報サービスでこのAppを確認）');
+      gpsBtn(true);
+      toast('GPSが取得できていません');
     }
   },12000);
 }
 $('status').addEventListener('click',()=>{if(!me)startGps();});
+$('gpsbtn').addEventListener('click',()=>startGps());
 function maybeSendPos(){
   if(!me||!ws||ws.readyState!==1||!joinedMap)return;
   const now=Date.now();
@@ -542,7 +543,8 @@ function onTap(x,y){
     sendWs({type:'mark',lat:ll.lat,lng:ll.lng});
     toast('マークを置きました（味方と共有）');return;
   }
-  if(HQ){bulkSelect(ll);return;}
+  // v110: HQ tap no longer opens bulk handling (abolished);
+  // HQ selects/deletes marks the same way as participants.
   // select nearest mark / ally within 34px
   let best=null,bd=34;
   for(const m of marks.values()){const s=toScreen(m.lat,m.lng);
@@ -579,11 +581,8 @@ $('b-layer').addEventListener('click',()=>{
   $('b-layer').innerHTML='<svg><use href="#i-'+(layer==='photo'?'satellite':'map')+'"/></svg>';
   toast(layer==='photo'?'衛星写真（空中写真）':layer==='map'?'標準地図':'淡色地図');draw();});
 $('b-back').addEventListener('click',()=>{
-  // TAC opens this page in a new tab; closing returns to the game
-  // screen with its BLE connection untouched. Direct visits fall
-  // back to navigating back.
-  if(window.opener||history.length>1){try{window.close();}catch(e){}}
-  setTimeout(()=>{location.href=HQ?'hq.html':'index.html';},150);});
+  // v110: same-tab navigation both ways (no extra tabs).
+  location.href=HQ?'hq.html':'index.html';});
 $('b-mark').addEventListener('click',()=>{
   markMode=!markMode;$('b-mark').classList.toggle('on',markMode);
   toast(markMode?'地図をタップしてマークを置く':'マーキングをやめた');});
@@ -695,24 +694,6 @@ const CAS_FAIL={'not-playing':'ゲーム中のみ要請できます','busy':'CAS
   'not-cas-role':'この役割ではCAS要請できません','use-limit':'要請回数の上限に達しました',
   'cooldown':'クールダウン中です','not-in-game':'ゲーム参加中のみ要請できます',
   'retired':'退場中は要請できません','bad-type':'種類が不正です','bad-coord':'座標が不正です'};
-// HQ bulk: tap a mesh cell to select everyone inside it
-function bulkSelect(ll){
-  const u=latLngToUtm(ll.lat,ll.lng);
-  const e0=Math.floor(u.easting/meshM)*meshM,n0=Math.floor(u.northing/meshM)*meshM;
-  const inside=[...allies.values()].filter(p=>{
-    const q=latLngToUtm(p.lat,p.lng);
-    return q.easting>=e0&&q.easting<e0+meshM&&q.northing>=n0&&q.northing<n0+meshM;});
-  bulkKeys=inside.map(p=>p.key);
-  $('bulknames').textContent=inside.length
-    ?inside.map(p=>p.team+'：'+p.name).join('、'):'このメッシュ内にユーザーはいません';
-  $('bulkpanel').classList.add('show');
-}
-for(const [id,mode] of[['bulkinjure','injure'],['bulkretire','retire'],['bulkrandom','random']])
-  $(id).addEventListener('click',()=>{
-    if(!bulkKeys.length){toast('対象がいません');return;}
-    sendWs({type:'casBulk',keys:bulkKeys,mode});
-    $('bulkpanel').classList.remove('show');});
-$('bulkclose').addEventListener('click',()=>$('bulkpanel').classList.remove('show'));
 setInterval(()=>{if($('caspop').classList.contains('show'))updateCasPop();
   draw();},5000);
 
@@ -764,7 +745,6 @@ function connect(){
     else if(m.type==='casCancel'){casOnEnd(m,'爆撃中止');}
     else if(m.type==='casImpact'){casOnEnd(m,'着弾');}
     else if(m.type==='casResult'&&!m.ok){toast(CAS_FAIL[m.reason]||'要請できませんでした');}
-    else if(m.type==='casBulkResult'){toast('一括処理 '+m.count+'人');}
     else if(m.type==='mapClear'){marks.clear();casReqs.clear();draw();}
     else if(m.type==='joinRejected'||m.type==='auth'&&m.ok===false){
       joinedMap=false;$('b-conn').textContent='要パスワード';
