@@ -307,7 +307,7 @@ function drawMesh(){
   for(let e=eStart;e<u.easting+halfW;e+=meshM){
     const x=W/2+(e-u.easting)/mpp;
     const major=Math.round(e/meshM)%10===0;
-    ctx.lineWidth=major?3.5:2;ctx.strokeStyle=major?'rgba(255,165,0,.85)':'rgba(255,255,255,.38)';
+    ctx.lineWidth=major?1.5:0.75;ctx.strokeStyle=major?'rgba(255,165,0,.8)':'rgba(255,255,255,.22)';
     ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
     if(major){ctx.fillStyle='rgba(255,200,120,.95)';ctx.fillText(String(Math.round(e%100000)).padStart(5,'0'),x+2,64);}
   }
@@ -315,7 +315,7 @@ function drawMesh(){
   for(let n=nStart;n<u.northing+halfH;n+=meshM){
     const y=H/2-(n-u.northing)/mpp;
     const major=Math.round(n/meshM)%10===0;
-    ctx.lineWidth=major?3.5:2;ctx.strokeStyle=major?'rgba(255,165,0,.85)':'rgba(255,255,255,.38)';
+    ctx.lineWidth=major?1.5:0.75;ctx.strokeStyle=major?'rgba(255,165,0,.8)':'rgba(255,255,255,.22)';
     ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();
     if(major){ctx.fillStyle='rgba(255,200,120,.95)';ctx.fillText(String(Math.round(n%100000)).padStart(5,'0'),66,y-3);}
   }
