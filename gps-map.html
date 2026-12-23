@@ -58,6 +58,25 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 #setup label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
 #setup input,#setup select{width:100%;height:46px;border-radius:10px;border:1px solid var(--line);background:#000;color:#fff;padding:0 12px;font-size:16px}
 #toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:9;background:rgba(10,10,10,.92);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;display:none;white-space:nowrap}
+#casmodal{position:fixed;inset:0;z-index:15;background:rgba(0,0,0,.8);display:none;align-items:center;justify-content:center;padding:16px}
+#casmodal.show{display:flex}
+#casmodal .card{background:#0d0d0d;border:1px solid var(--accent);border-radius:16px;padding:18px;width:min(440px,94vw);text-align:center}
+#casmodal .ttl{font-size:20px;font-weight:700}
+#casmodal .cd{font-size:56px;color:var(--accent);line-height:1.1}
+#casmodal .stage{color:var(--mut);font-size:14px;margin:4px 0 10px}
+#casbar{height:10px;background:#222;border-radius:5px;overflow:hidden}
+#casbar i{display:block;height:100%;background:var(--accent);width:0}
+#casmodal .coord{font-size:15px;margin-top:10px;word-break:break-all}
+#bulkpanel{position:fixed;right:10px;top:96px;z-index:8;width:230px;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none}
+#bulkpanel.show{display:block}
+#bulkpanel h3{margin:0 0 6px;font-size:14px}
+#bulkpanel .names{font-size:13px;color:var(--mut);line-height:1.6;max-height:120px;overflow:auto}
+#bulkpanel button{width:100%;height:42px;border-radius:10px;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:15px;margin-top:7px;cursor:pointer}
+#bulkpanel button.danger{background:#5a1611;border-color:#ff453a}
+.castypes{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}
+.castypes button{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:10px;padding:10px 6px;font-size:14px;cursor:pointer;text-align:left}
+.castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
+.castypes small{display:block;font-size:11px;opacity:.75;margin-top:2px}
 @media (max-height:430px){.btn{width:46px;height:46px}#compass{width:64px;height:64px}#bottom{min-height:50px}#leftbtns{bottom:74px}#scale{bottom:74px}}
 </style>
 </head>
@@ -74,12 +93,14 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
 <symbol id="i-myloc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="7"/></symbol>
 <symbol id="i-pinadd" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.4-6.5-10.2A6.5 6.5 0 0 1 12 4a6.5 6.5 0 0 1 6.5 6.8C18.5 15.6 12 21 12 21Z"/><path d="M12 8v6M9 11h6"/></symbol>
-<symbol id="i-cas" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5"/></symbol>
+<symbol id="i-cas" viewBox="0 0 24 24"><path d="M21 15.5v-2l-8-4.5V3.2a1.2 1.2 0 0 0-2 0V9L3 13.5v2l8-2.3v4.6l-2.5 1.7v1.5L12 20l3.5 1v-1.5L13 17.8v-4.6Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7M6 9.5V20h12V9.5"/></symbol>
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </defs></svg>
 
 <div id="topleft">
+  <button class="btn" id="b-back" title="ゲーム画面へ戻る" aria-label="ゲーム画面へ戻る"><svg><use href="#i-home"/></svg></button>
   <button class="btn" id="b-layer" title="衛星写真／イラスト地図 切替" aria-label="衛星写真／イラスト地図 切替"><svg><use href="#i-satellite"/></svg></button>
   <button id="meshchip" title="メッシュ間隔" aria-label="メッシュ間隔"><svg><use href="#i-grid"/></svg><span class="num" id="meshval">10m</span></button>
 </div>
@@ -87,6 +108,11 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 <button id="compass" title="コンパス（タップで方位センサー許可）" aria-label="コンパス">
   <svg viewBox="0 0 100 100"><g id="dial">
     <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(255,255,255,.35)"/>
+    <g stroke="rgba(255,255,255,.55)" stroke-width="1.4">
+    <path d="M50 5v6M50 89v6M5 50h6M89 50h6"/>
+    <path d="M72.5 11.5l-3 5M27.5 11.5l3 5M72.5 88.5l-3-5M27.5 88.5l3-5M11.5 27.5l5 3M11.5 72.5l5-3M88.5 27.5l-5 3M88.5 72.5l-5-3"/>
+    </g>
+    <circle cx="50" cy="50" r="38" fill="none" stroke="rgba(255,255,255,.18)"/>
     <path d="M50 8 L57 34 L50 28 L43 34 Z" fill="#ff453a"/>
     <path d="M50 92 L57 66 L50 72 L43 66 Z" fill="#888"/>
     <text x="50" y="24" text-anchor="middle" font-size="15" fill="#ff453a" font-weight="700">N</text>
@@ -115,12 +141,32 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 </div>
 
 <div class="pop" id="caspop">
-  <h3>CAS要請</h3>
+  <h3 id="castitle">CAS要請</h3>
+  <div class="castypes" id="castypes"></div>
+  <div class="chips" id="casteam" style="display:none"></div>
   <div class="coord num" id="cascoord">-</div>
-  <p id="casdetail">目標は画面中央の照準。地図を動かして合わせてください。要請は本部と味方に送られます（判定は本部確認）。</p>
-  <div class="chips" id="caschips"></div>
+  <p id="casdetail">目標は画面中央の照準。地図を動かして合わせてください。</p>
   <button class="wide" id="cassend">この座標で要請する</button>
   <button class="ghost" id="casclose">閉じる</button>
+</div>
+
+<div id="casmodal"><div class="card">
+  <div class="ttl" id="casmtitle">CAS</div>
+  <div class="cd num" id="casmcd">--</div>
+  <div class="stage" id="casmstage">出撃</div>
+  <div id="casbar"><i id="casbarfill"></i></div>
+  <div class="coord num" id="casmcoord"></div>
+  <button class="ghost" id="casmclose">地図に戻る</button>
+  <button class="wide" id="casmcancel" style="display:none;background:#ff453a;color:#fff">爆撃中止</button>
+</div></div>
+
+<div id="bulkpanel">
+  <h3>一括処理（このメッシュ）</h3>
+  <div class="names" id="bulknames">-</div>
+  <button id="bulkinjure">全員ケガ</button>
+  <button id="bulkretire" class="danger">全員退場</button>
+  <button id="bulkrandom">ケガ／退場ランダム</button>
+  <button id="bulkclose">閉じる</button>
 </div>
 
 <div id="selinfo"><span id="seltext"></span>
@@ -149,6 +195,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
   <p>© 2026 ODi All Rights Reserved.<br>QRコードは株式会社デンソーウェーブの登録商標です。記載の会社名・製品名は各権利者の商標または登録商標です。<br>また、本アプリは非公式の私的利用向けツールであり、機器メーカーおよび関係各社とは関係ありません。</p>
 </div></div>
 
+<script src="cas-audio.js"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
@@ -201,7 +248,12 @@ let center={lat:35.681236,lng:139.767125}, zoom=17, follow=true, layer='photo';
 let me=null;               // {lat,lng,acc,heading,speed,ts}
 let compassHdg=null;
 let meshM=Number(localStorage.getItem('odi-map-mesh'))||10;
-let markMode=false, casRadius=30, selected=null; // {kind:'mark'|'ally'|'cas',id}
+let markMode=false, selected=null; // {kind:'mark'|'ally',id}
+// v108 CAS state (settings/active arrive from the server)
+const CAS_NAMES={drone:'小型ドローン',mortar:'迫撃砲',fighter:'戦闘機ミサイル',gunship:'ガンシップ'};
+let casSettings=null,casActive=null,casSide=null,casMine=false;
+let casTypeSel='drone',casTeamSel='A',casUses={A:0,B:0},casCooldownUntil={A:0,B:0};
+let casAudio=null,casTick=null,bulkKeys=[];
 const allies=new Map();    // key -> pos (server-filtered: own team, HQ both)
 const marks=new Map();     // id -> mark (own team, HQ both)
 const casReqs=new Map();   // id -> cas request
@@ -227,6 +279,7 @@ function metersPerPx(lat){return 156543.03392*Math.cos(lat*D2R)/Math.pow(2,zoom)
 // std = 標準地図 (illustration), seamlessphoto = 全国最新写真 (aerial).
 // Real-time loading with attribution; see 地理院タイル一覧 terms.
 const TILE_URL={map:'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png',
+  pale:'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',
   photo:'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'};
 const tileCache=new Map();
 function tileImg(z,x,y){
@@ -262,12 +315,12 @@ function drawMesh(){
   if(meshM/mpp<7)return; // too dense to read at this zoom
   const u=latLngToUtm(center.lat,center.lng);
   const halfW=W/2*mpp,halfH=H/2*mpp;
-  ctx.lineWidth=1;ctx.font='10px system-ui';ctx.textAlign='left';
+  ctx.font='10px system-ui';ctx.textAlign='left';
   const eStart=Math.floor((u.easting-halfW)/meshM)*meshM;
   for(let e=eStart;e<u.easting+halfW;e+=meshM){
     const x=W/2+(e-u.easting)/mpp;
     const major=Math.round(e/meshM)%10===0;
-    ctx.strokeStyle=major?'rgba(255,165,0,.55)':'rgba(255,255,255,.22)';
+    ctx.lineWidth=major?3.5:2;ctx.strokeStyle=major?'rgba(255,165,0,.85)':'rgba(255,255,255,.38)';
     ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
     if(major){ctx.fillStyle='rgba(255,200,120,.95)';ctx.fillText(String(Math.round(e%100000)).padStart(5,'0'),x+2,64);}
   }
@@ -275,7 +328,7 @@ function drawMesh(){
   for(let n=nStart;n<u.northing+halfH;n+=meshM){
     const y=H/2-(n-u.northing)/mpp;
     const major=Math.round(n/meshM)%10===0;
-    ctx.strokeStyle=major?'rgba(255,165,0,.55)':'rgba(255,255,255,.22)';
+    ctx.lineWidth=major?3.5:2;ctx.strokeStyle=major?'rgba(255,165,0,.85)':'rgba(255,255,255,.38)';
     ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();
     if(major){ctx.fillStyle='rgba(255,200,120,.95)';ctx.fillText(String(Math.round(n%100000)).padStart(5,'0'),66,y-3);}
   }
@@ -322,14 +375,14 @@ function drawCas(c){
   ctx.strokeStyle='#ff453a';ctx.lineWidth=2;
   ctx.beginPath();ctx.moveTo(s.x-12,s.y);ctx.lineTo(s.x+12,s.y);
   ctx.moveTo(s.x,s.y-12);ctx.lineTo(s.x,s.y+12);ctx.stroke();
-  label(s.x,s.y,'CAS '+(c.name||'')+' R'+c.radius+'m','#ff8a80');
+  label(s.x,s.y,'CAS '+(CAS_NAMES[c.type]||c.type||'')+' R'+c.radius+'m','#ff8a80');
 }
 function draw(){
   if(!W)return;
   ctx.setTransform(DPR,0,0,DPR,0,0);
   ctx.fillStyle='#111';ctx.fillRect(0,0,W,H);
   drawTiles();drawMesh();
-  for(const c of casReqs.values())drawCas(c);
+  if(casActive&&casActive.lat!=null)drawCas(casActive);
   for(const m of marks.values())drawMark(m);
   for(const p of allies.values())if(p.key!==myKey)drawPerson(p,false);
   if(me)drawPerson({...me,name:myName,team:myTeam},true);
@@ -450,6 +503,7 @@ function onTap(x,y){
     sendWs({type:'mark',lat:ll.lat,lng:ll.lng});
     toast('マークを置きました（味方と共有）');return;
   }
+  if(HQ){bulkSelect(ll);return;}
   // select nearest mark / ally within 34px
   let best=null,bd=34;
   for(const m of marks.values()){const s=toScreen(m.lat,m.lng);
@@ -480,9 +534,16 @@ $('b-follow').addEventListener('click',()=>{
   follow=true;$('b-follow').classList.add('on');
   if(me)center={lat:me.lat,lng:me.lng};draw();});
 $('b-layer').addEventListener('click',()=>{
-  layer=layer==='photo'?'map':'photo';
+  // v108: satellite -> standard -> pale (淡色)
+  layer=layer==='photo'?'map':layer==='map'?'pale':'photo';
   $('b-layer').innerHTML='<svg><use href="#i-'+(layer==='photo'?'satellite':'map')+'"/></svg>';
-  toast(layer==='photo'?'衛星写真（空中写真）':'イラスト地図');draw();});
+  toast(layer==='photo'?'衛星写真（空中写真）':layer==='map'?'標準地図':'淡色地図');draw();});
+$('b-back').addEventListener('click',()=>{
+  // TAC opens this page in a new tab; closing returns to the game
+  // screen with its BLE connection untouched. Direct visits fall
+  // back to navigating back.
+  if(window.opener||history.length>1){try{window.close();}catch(e){}}
+  setTimeout(()=>{location.href=HQ?'hq.html':'index.html';},150);});
 $('b-mark').addEventListener('click',()=>{
   markMode=!markMode;$('b-mark').classList.toggle('on',markMode);
   toast(markMode?'地図をタップしてマークを置く':'マーキングをやめた');});
@@ -498,28 +559,121 @@ $('meshchip').addEventListener('click',()=>$('meshpop').classList.toggle('show')
 $('meshclose').addEventListener('click',()=>$('meshpop').classList.remove('show'));
 $('meshminus').addEventListener('click',()=>setMesh(meshM-1));
 $('meshplus').addEventListener('click',()=>setMesh(meshM+1));
-for(const r of[10,20,30,50,100]){
-  const b=document.createElement('button');b.className='chip'+(r===casRadius?' on':'');
-  b.textContent='半径'+r+'m';
-  b.addEventListener('click',()=>{casRadius=r;
-    document.querySelectorAll('#caschips .chip').forEach(c=>c.classList.remove('on'));
-    b.classList.add('on');updateCasPop();});
-  $('caschips').appendChild(b);}
+// ---- v108 CAS flow: type -> center-pin coordinate -> request ->
+// stepper modal (ally/HQ). Enemy side gets the approach sound only.
+function casCfg(t){return casSettings&&casSettings.types?casSettings.types[t]:null;}
+function renderCasTypes(){
+  const box=$('castypes');box.innerHTML='';
+  for(const t of['drone','mortar','fighter','gunship']){
+    const c=casCfg(t),b=document.createElement('button');
+    b.className=t===casTypeSel?'on':'';
+    b.innerHTML=CAS_NAMES[t]+'<small>'+(c?('着弾'+c.impactSec+'秒／半径'+c.radius+'m／'+
+      (c.effect==='random'?'ランダム':'HP-'+c.hp)):'設定読込中')+'</small>';
+    b.addEventListener('click',()=>{casTypeSel=t;renderCasTypes();updateCasPop();});
+    box.appendChild(b);
+  }
+  const tc=$('casteam');
+  if(HQ){tc.style.display='flex';tc.innerHTML='';
+    for(const t of['A','B']){const b=document.createElement('button');
+      b.className='chip'+(t===casTeamSel?' on':'');b.textContent=t+'チームとして爆撃';
+      b.addEventListener('click',()=>{casTeamSel=t;renderCasTypes();});
+      tc.appendChild(b);}
+  }else tc.style.display='none';
+  $('castitle').textContent=HQ?'CAS任意爆撃（本部）':'CAS要請';
+}
 function updateCasPop(){
   $('cascoord').textContent=mgrs(center.lat,center.lng);
-  let d='目標は画面中央の照準。地図を動かして合わせてください。要請は本部と味方に送られます（判定は本部確認）。';
+  let d='目標は画面中央の照準。地図を動かして合わせてください。要請すると自動で出撃します。';
   if(me)d+=' 自分から '+Math.round(haversine(me.lat,me.lng,center.lat,center.lng))+'m / '
     +fmtHdg(bearing(me.lat,me.lng,center.lat,center.lng))+'、GPS精度 ±'+Math.round(me.acc||0)+'m。';
+  if(!HQ&&casSettings){
+    const left=casSettings.maxUses>0?Math.max(0,casSettings.maxUses-(casUses[myTeam]||0)):null;
+    if(left!==null)d+=' 残り要請回数 '+left+'回。';
+    const cd=Math.ceil(((casCooldownUntil[myTeam]||0)-Date.now())/1000);
+    if(cd>0)d+=' クールダウン中（あと'+cd+'秒）。';
+  }
+  if(casActive)d+=' 現在CAS進行中のため要請できません。';
   $('casdetail').textContent=d;
 }
-$('b-cas').addEventListener('click',()=>{updateCasPop();$('caspop').classList.toggle('show');});
+$('b-cas').addEventListener('click',()=>{
+  renderCasTypes();updateCasPop();$('caspop').classList.toggle('show');});
 $('casclose').addEventListener('click',()=>$('caspop').classList.remove('show'));
 $('cassend').addEventListener('click',()=>{
-  sendWs({type:'cas',lat:center.lat,lng:center.lng,radius:casRadius});
-  $('caspop').classList.remove('show');
-  toast('CAS要請を送りました '+mgrs(center.lat,center.lng));});
+  sendWs({type:'cas',casType:casTypeSel,lat:center.lat,lng:center.lng,
+    team:HQ?casTeamSel:undefined});
+  $('caspop').classList.remove('show');});
+function casPlaySound(type,side){
+  casStopSound();
+  const src=window.CAS_SOUNDS&&CAS_SOUNDS[type]&&CAS_SOUNDS[type][side==='enemy'?'enemy':'ally'];
+  if(!src)return;
+  casAudio=new Audio(src);
+  casAudio.play().catch(()=>toast('接近音を再生できませんでした（画面をタップしてください）'));
+}
+function casStopSound(){if(casAudio){try{casAudio.pause();}catch(e){}casAudio=null;}}
+function casStage(c,remain){
+  const total=Math.max(1,(c.impactAt-c.startedAt)/1000),p=1-remain/total;
+  if(c.type==='fighter')
+    return p<.55?'接近中':p<.8?'目標上空を通過・旋回中':'再進入・着弾間近';
+  return p<.25?'出撃':p<.8?'接近中':'着弾間近';
+}
+function casShowStepper(){
+  const c=casActive;if(!c)return;
+  $('casmtitle').textContent='CAS '+CAS_NAMES[c.type]+'（'+c.team+'チーム）';
+  $('casmcoord').textContent=c.lat!=null?mgrs(c.lat,c.lng)+'　半径'+c.radius+'m':'';
+  $('casmcancel').style.display=(HQ||casMine)?'block':'none';
+  $('casmodal').classList.add('show');
+  clearInterval(casTick);
+  const tick=()=>{
+    if(!casActive){clearInterval(casTick);return;}
+    const remain=Math.max(0,(casActive.impactAt-Date.now())/1000);
+    $('casmcd').textContent=Math.ceil(remain)+'s';
+    $('casmstage').textContent=casStage(casActive,remain);
+    const total=Math.max(1,(casActive.impactAt-casActive.startedAt)/1000);
+    $('casbarfill').style.width=clamp((1-remain/total)*100,0,100)+'%';
+  };
+  tick();casTick=setInterval(tick,250);
+}
+$('casmclose').addEventListener('click',()=>$('casmodal').classList.remove('show'));
+$('casmcancel').addEventListener('click',()=>{
+  sendWs({type:'casCancel'});$('casmodal').classList.remove('show');});
+function casOnStart(m){
+  casActive=m.cas;casSide=m.side;casMine=!!m.mine||(HQ&&true)||
+    (casActive&&casActive.requesterKey===myKey);
+  casPlaySound(casActive.type,casSide);
+  if(casSide!=='enemy')casShowStepper();
+  else toast('接近音…');
+  draw();
+}
+function casOnEnd(m,label){
+  const was=casActive;casActive=null;casMine=false;
+  clearInterval(casTick);$('casmodal').classList.remove('show');
+  if(m.type==='casCancel')casStopSound(); // impact: let the sound tail play
+  toast(label+(was?' '+CAS_NAMES[was.type]:''));
+  draw();
+}
+const CAS_FAIL={'not-playing':'ゲーム中のみ要請できます','busy':'CAS進行中のため要請できません（同時CAS不可）',
+  'not-cas-role':'この役割ではCAS要請できません','use-limit':'要請回数の上限に達しました',
+  'cooldown':'クールダウン中です','not-in-game':'ゲーム参加中のみ要請できます',
+  'retired':'退場中は要請できません','bad-type':'種類が不正です','bad-coord':'座標が不正です'};
+// HQ bulk: tap a mesh cell to select everyone inside it
+function bulkSelect(ll){
+  const u=latLngToUtm(ll.lat,ll.lng);
+  const e0=Math.floor(u.easting/meshM)*meshM,n0=Math.floor(u.northing/meshM)*meshM;
+  const inside=[...allies.values()].filter(p=>{
+    const q=latLngToUtm(p.lat,p.lng);
+    return q.easting>=e0&&q.easting<e0+meshM&&q.northing>=n0&&q.northing<n0+meshM;});
+  bulkKeys=inside.map(p=>p.key);
+  $('bulknames').textContent=inside.length
+    ?inside.map(p=>p.team+'：'+p.name).join('、'):'このメッシュ内にユーザーはいません';
+  $('bulkpanel').classList.add('show');
+}
+for(const [id,mode] of[['bulkinjure','injure'],['bulkretire','retire'],['bulkrandom','random']])
+  $(id).addEventListener('click',()=>{
+    if(!bulkKeys.length){toast('対象がいません');return;}
+    sendWs({type:'casBulk',keys:bulkKeys,mode});
+    $('bulkpanel').classList.remove('show');});
+$('bulkclose').addEventListener('click',()=>$('bulkpanel').classList.remove('show'));
 setInterval(()=>{if($('caspop').classList.contains('show'))updateCasPop();
-  // stale ally shading refresh
   draw();},5000);
 
 // ---------- server (map-only connection; does not displace the
@@ -555,13 +709,22 @@ function connect(){
       for(const p of m.positions||[])allies.set(p.key,p);
       for(const k of m.marks||[])marks.set(k.id,k);
       for(const c of m.cas||[])casReqs.set(c.id,c);
+      if(m.casSettings)casSettings=m.casSettings;
+      if(m.casUses)casUses=m.casUses;
+      if(m.casCooldownUntil)casCooldownUntil=m.casCooldownUntil;
+      if(m.casActive&&!casActive)
+        casOnStart({cas:m.casActive,side:HQ?'hq':(m.casActive.team===myTeam?'ally':'enemy'),
+          mine:m.casActive.requesterKey===myKey});
       lastSent=0;maybeSendPos();draw();}
     else if(m.type==='pos'){allies.set(m.pos.key,m.pos);draw();}
     else if(m.type==='posRemove'){allies.delete(m.key);draw();}
     else if(m.type==='mark'){marks.set(m.mark.id,m.mark);draw();}
     else if(m.type==='markDelete'){marks.delete(m.id);draw();}
-    else if(m.type==='cas'){casReqs.set(m.cas.id,m.cas);
-      toast('CAS要請 '+(m.cas.name||'')+' '+mgrs(m.cas.lat,m.cas.lng)+' R'+m.cas.radius+'m');draw();}
+    else if(m.type==='casStart'){casOnStart(m);}
+    else if(m.type==='casCancel'){casOnEnd(m,'爆撃中止');}
+    else if(m.type==='casImpact'){casOnEnd(m,'着弾');}
+    else if(m.type==='casResult'&&!m.ok){toast(CAS_FAIL[m.reason]||'要請できませんでした');}
+    else if(m.type==='casBulkResult'){toast('一括処理 '+m.count+'人');}
     else if(m.type==='mapClear'){marks.clear();casReqs.clear();draw();}
     else if(m.type==='joinRejected'||m.type==='auth'&&m.ok===false){
       joinedMap=false;$('b-conn').textContent='要パスワード';

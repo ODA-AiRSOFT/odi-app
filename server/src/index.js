@@ -24,7 +24,7 @@ const DEFAULT_ROLES = [
   { id: 'rifleman', name: 'ライフルマン', attack: 2, medic: false, selfHeal: false },
   { id: 'sniper', name: '狙撃手', attack: 2, medic: false, selfHeal: false },
   { id: 'machine-gunner', name: '機関銃手', attack: 2, medic: false, selfHeal: false },
-  { id: 'fo', name: 'FO', attack: 2, medic: false, selfHeal: false },
+  { id: 'fo', name: 'FO', attack: 2, medic: false, selfHeal: false, cas: true }, // v108 CAS request role
   { id: 'medic', name: 'メディック', attack: 2, medic: true, selfHeal: false },
   { id: 'drone-scout', name: 'ドローン偵察', attack: 2, medic: false, selfHeal: false, drone: true },
 ];
@@ -174,9 +174,60 @@ function sanitizeRoles(input, fallback) {
       medic: !!r.medic,
       selfHeal: !!r.selfHeal,
       drone: !!r.drone, // v80 recon drone role toggle
+      cas: !!r.cas, // v108 CAS request toggle
     });
   }
+
   return roles.length ? roles : fallback;
+}
+
+// v108 CAS (TAK): HQ-editable settings, persisted in master storage.
+// radius = blast radius (m), impactSec = seconds from request to
+// impact (independent of the sound length; HQ enters it after
+// listening to the sound), effect = 'hp' (cut hp) | 'random'
+// (whole blast randomly all-retire or all-injure, no ratio setting).
+const CAS_TYPES = ['drone', 'mortar', 'fighter', 'gunship'];
+const DEFAULT_CAS_SETTINGS = {
+  maxUses: 2,        // per team per game; 0 = unlimited
+  cooldownSec: 120,  // per team, from impact to next request
+  types: {
+    drone:   { radius: 5, impactSec: 30,  effect: 'hp', hp: 1 },
+    mortar:  { radius: 5, impactSec: 60,  effect: 'hp', hp: 1 },
+    fighter: { radius: 5, impactSec: 120, effect: 'hp', hp: 1 },
+    gunship: { radius: 5, impactSec: 180, effect: 'hp', hp: 1 },
+  },
+};
+function sanitizeCasSettings(input, fallback) {
+  const base = fallback && fallback.types ? fallback : DEFAULT_CAS_SETTINGS;
+  const out = JSON.parse(JSON.stringify(base));
+  if (!input || typeof input !== 'object') return out;
+  const clamp = (v, lo, hi, d) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d;
+  };
+  if (input.maxUses !== undefined)
+    out.maxUses = Math.round(clamp(input.maxUses, 0, 99, out.maxUses));
+  if (input.cooldownSec !== undefined)
+    out.cooldownSec = Math.round(clamp(input.cooldownSec, 0, 3600, out.cooldownSec));
+  if (input.types && typeof input.types === 'object') {
+    for (const t of CAS_TYPES) {
+      const src = input.types[t];
+      if (!src || typeof src !== 'object') continue;
+      const d = out.types[t];
+      if (src.radius !== undefined) d.radius = clamp(src.radius, 1, 500, d.radius);
+      if (src.impactSec !== undefined)
+        d.impactSec = Math.round(clamp(src.impactSec, 1, 3600, d.impactSec));
+      if (src.effect === 'hp' || src.effect === 'random') d.effect = src.effect;
+      if (src.hp !== undefined) d.hp = Math.round(clamp(src.hp, 1, 20, d.hp));
+    }
+  }
+  return out;
+}
+function haversineM(a, b, c, d) {
+  const p = Math.PI / 180;
+  const h = Math.sin((c - a) * p / 2) ** 2 +
+    Math.cos(a * p) * Math.cos(c * p) * Math.sin((d - b) * p / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
 }
 
 
@@ -254,8 +305,16 @@ export class GameRoom {
     // records so opening the map cannot displace the game connection.
     this.positions = new Map(); // key -> {key,name,team,lat,lng,acc,heading,ts}
     this.mapMarks = new Map();  // id -> {id,team,name,label,lat,lng,ts}
-    this.casReqs = new Map();   // id -> {id,team,name,lat,lng,radius,ts}
+    this.casReqs = new Map();   // v107 legacy request circles (unused by v108 CAS)
     this.mapSeq = 0;
+    // v108 CAS: settings persist; the live strike is memory-only.
+    // Simultaneous CAS is not allowed (either team): one active max.
+    this.casSettings = sanitizeCasSettings(null);
+    this.casActive = null;      // {id,team,requesterKey,name,type,lat,lng,radius,effect,hp,startedAt,impactAt,byHq}
+    this.casTimer = null;
+    this.casUses = { A: 0, B: 0 };          // per team, this game
+    this.casCooldownUntil = { A: 0, B: 0 }; // per team, epoch ms
+    this.rolesV108Migrated = false;
     this.rolesV80Migrated = false;
     // restore persisted master data before serving any request; seed
     // defaults into storage only when nothing has been saved yet
@@ -288,6 +347,19 @@ export class GameRoom {
           this.voiceSettings = sanitizeVoiceSettings(saved.voiceSettings, this.voiceSettings);
         this.rolesV23Migrated = !!saved.rolesV23Migrated;
         this.rolesV80Migrated = !!saved.rolesV80Migrated;
+        this.rolesV108Migrated = !!saved.rolesV108Migrated;
+        if (saved.casSettings)
+          this.casSettings = sanitizeCasSettings(saved.casSettings, this.casSettings);
+        if (!this.rolesV108Migrated) {
+          // v108 one-time: saved roles predate the CAS toggle, so
+          // enable it on FO once if no role can request CAS yet.
+          if (!this.roles.some(r => r.cas)) {
+            const fo = this.roles.find(r => r.id === 'fo' || r.name === 'FO');
+            if (fo) fo.cas = true;
+          }
+          this.rolesV108Migrated = true;
+          this.saveMaster();
+        }
         if (!this.rolesV80Migrated) {
           // v80 one-time: append the drone scout default once if no
           // drone-capable role exists yet (HQ can delete it after)
@@ -328,6 +400,8 @@ export class GameRoom {
       voiceSettings: this.voiceSettings,
       rolesV23Migrated: this.rolesV23Migrated,
       rolesV80Migrated: this.rolesV80Migrated,
+      rolesV108Migrated: this.rolesV108Migrated,
+      casSettings: this.casSettings,
     };
   }
   saveMaster() {
@@ -682,6 +756,10 @@ export class GameRoom {
       roles: this.roles,
       teamNames: this.teamNames,
       voiceSettings: this.voiceSettings,
+      casSettings: this.casSettings, // v108
+      casActive: this.casPublic(),   // v108: id/type/team/times only
+      casUses: this.casUses,
+      casCooldownUntil: this.casCooldownUntil,
       endsAt: this.endsAt,
       autoResetAt: this.autoResetAt || null, // v104
       draw: this.draw,
@@ -695,7 +773,7 @@ export class GameRoom {
           parts: this.partsOf(p),
           online: p.online, bleRx: p.bleRx, bleTx: p.bleTx, ready: !!p.ready, inGame: !!p.inGame,
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
-          selfHeal: !!role.selfHeal, drone: !!role.drone,
+          selfHeal: !!role.selfHeal, drone: !!role.drone, cas: !!role.cas, cas: !!role.cas,
         };
       }),
     };
@@ -720,13 +798,155 @@ export class GameRoom {
       positions: [...this.positions.values()].filter(p => ok(p.team)),
       marks: [...this.mapMarks.values()].filter(m => ok(m.team)),
       cas: [...this.casReqs.values()].filter(c => ok(c.team)),
+      casSettings: this.casSettings,
+      casUses: this.casUses,
+      casCooldownUntil: this.casCooldownUntil,
+      casActive: this.casFor(team),
+      phase: this.phase,
     };
   }
   clearMapData() {
     this.mapMarks.clear(); this.casReqs.clear();
+    this.casStop('reset', true); // v108: no strike carries over
     for (const ws of this.mapAudience('A')) this.send(ws, { type: 'mapClear' });
     for (const ws of this.mapAudience('B'))
       if (!this.mapAudience('A').includes(ws)) this.send(ws, { type: 'mapClear' });
+  }
+
+  // ---- v108 CAS (TAK) ----
+  // One active strike at a time (both teams). Request auto-launches
+  // (no HQ approval). At impact, everyone whose last reported
+  // position (<=60s old) is inside the radius takes the effect,
+  // through the same injury/retire route as a hit / HQ status change.
+  casPublic() {
+    const c = this.casActive;
+    if (!c) return null;
+    return { id: c.id, type: c.type, team: c.team,
+      startedAt: c.startedAt, impactAt: c.impactAt, byHq: !!c.byHq };
+  }
+  casFor(team) { // team null = HQ; enemy gets timing only, no coords
+    const c = this.casActive;
+    if (!c) return null;
+    if (team === null || team === c.team) return { ...c };
+    return { ...this.casPublic(), enemy: true };
+  }
+  casNotify(obj, full) {
+    // map connections (own team/HQ full, enemy minimal) + every
+    // in-game player connection (ally stepper / enemy sound) + HQ
+    for (const [ws, c] of this.clients) {
+      if (c.role === 'maphq' || c.role === 'hq')
+        this.send(ws, { ...obj, cas: full, side: 'hq' });
+      else if (c.role === 'map')
+        this.send(ws, { ...obj,
+          cas: c.team === full.team ? full : { ...this.casPublicOf(full), enemy: true },
+          side: c.team === full.team ? 'ally' : 'enemy' });
+      else if (c.role === 'player') {
+        const p = this.players.get(c.key);
+        if (!p || !p.inGame) continue;
+        const ally = p.team === full.team;
+        this.send(ws, { ...obj,
+          cas: ally ? full : { ...this.casPublicOf(full), enemy: true },
+          side: ally ? 'ally' : 'enemy',
+          mine: p.key === full.requesterKey });
+      }
+    }
+  }
+  casPublicOf(c) {
+    return { id: c.id, type: c.type, team: c.team,
+      startedAt: c.startedAt, impactAt: c.impactAt, byHq: !!c.byHq };
+  }
+  casStop(reason, silent) {
+    if (this.casTimer) { clearTimeout(this.casTimer); this.casTimer = null; }
+    const c = this.casActive;
+    this.casActive = null;
+    if (c && !silent)
+      this.casNotify({ type: 'casCancel', reason: reason || 'cancel' }, c);
+    return c;
+  }
+  casLaunch(team, requesterKey, name, type, lat, lng, byHq) {
+    const cfg = this.casSettings.types[type];
+    const now = Date.now();
+    const cas = {
+      id: 'cas' + (++this.mapSeq), team, requesterKey, name, type,
+      lat, lng, radius: cfg.radius, effect: cfg.effect, hp: cfg.hp,
+      startedAt: now, impactAt: now + cfg.impactSec * 1000, byHq: !!byHq,
+    };
+    this.casActive = cas;
+    this.casTimer = setTimeout(() => this.casImpact(), cfg.impactSec * 1000);
+    this.casNotify({ type: 'casStart', serverNow: now }, cas);
+    this.broadcastState();
+    return cas;
+  }
+  // same injury route as hit / HQ injure: hp counts medic recoveries,
+  // hp<=0 injured -> retire; damage beyond hp is capped.
+  casDamage(p, mode, hp) {
+    if (!p.inGame || p.status === 'retired') return false;
+    this.droneDownFor(p, 'down');
+    this.clearHealTokens(p.key);
+    if (mode === 'retire') {
+      p.status = 'retired'; this.clearHealGrace(p);
+      this.notifyPlayer(p, { type: 'retired', hp: p.hp,
+        parts: this.partsOf(p), reason: 'cas' });
+      return true;
+    }
+    const dmg = Math.max(1, Math.floor(Number(hp) || 1));
+    if (p.hp <= 0) {
+      p.status = 'retired'; this.clearHealGrace(p);
+      this.notifyPlayer(p, { type: 'retired', hp: p.hp,
+        parts: this.partsOf(p), reason: 'cas' });
+      return true;
+    }
+    const applied = Math.min(dmg, p.hp);
+    p.hp = Math.max(0, p.hp - applied);
+    this.injureParts(p, applied);
+    p.status = 'injured';
+    this.startHealGrace(p);
+    this.notifyPlayer(p, { type: 'injured', hp: p.hp,
+      parts: this.partsOf(p), healDeadline: p.healDeadline || null,
+      reason: 'cas' });
+    return true;
+  }
+  casImpact() {
+    const cas = this.casActive;
+    this.casTimer = null; this.casActive = null;
+    if (!cas) return;
+    if (this.phase === 'playing' && this.gameMode !== 'nobt') {
+      const now = Date.now();
+      const targets = [...this.players.values()].filter(p => {
+        if (!p.inGame || p.status === 'retired') return false;
+        const pos = this.positions.get(p.key);
+        if (!pos || now - pos.ts > 60000) return false;
+        return haversineM(cas.lat, cas.lng, pos.lat, pos.lng) <= cas.radius;
+      });
+      // random: one coin for the whole blast (all retire / all
+      // injured), no ratio setting, per the decided spec
+      const mode = cas.effect === 'random'
+        ? (Math.random() < 0.5 ? 'retire' : 'injure') : 'injure';
+      for (const p of targets) this.casDamage(p, mode, cas.hp);
+      cas.hitKeys = targets.map(p => p.key);
+      cas.resultMode = mode;
+    }
+    // cooldown runs from impact, per team (HQ strikes excluded)
+    if (!cas.byHq)
+      this.casCooldownUntil[cas.team] =
+        Date.now() + this.casSettings.cooldownSec * 1000;
+    this.casNotify({ type: 'casImpact', serverNow: Date.now() }, cas);
+    this.broadcastState();
+    this.checkWipe();
+  }
+  // HQ bulk handling from the HQ map (mesh-cell selection)
+  casBulk(keys, mode) {
+    if (this.phase !== 'playing' || this.gameMode === 'nobt') return 0;
+    const targets = [...new Set(keys.map(String))]
+      .map(k => this.players.get(k))
+      .filter(p => p && p.inGame && p.status !== 'retired');
+    const m = mode === 'retire' ? 'retire'
+      : mode === 'random' ? (Math.random() < 0.5 ? 'retire' : 'injure')
+      : 'injure';
+    let n = 0;
+    for (const p of targets) if (this.casDamage(p, m, 1)) n++;
+    if (n) { this.broadcastState(); this.checkWipe(); }
+    return n;
   }
 
   allocId(team, exceptKey) {
@@ -1156,6 +1376,9 @@ export class GameRoom {
         this.settings.droneMaxUses = Math.round(clamp(st.droneMaxUses, 0, 99, this.settings.droneMaxUses ?? 3));
       if (st.droneMaxSec !== undefined)
         this.settings.droneMaxSec = Math.round(clamp(st.droneMaxSec, 0, 3600, this.settings.droneMaxSec ?? 60));
+      if (msg.casSettings !== undefined) {
+        this.casSettings = sanitizeCasSettings(msg.casSettings, this.casSettings);
+      }
       if (msg.roles !== undefined) {
         this.roles = sanitizeRoles(msg.roles, this.roles);
         this.broadcast({ type: 'roles', roles: this.roles, teamNames: this.teamNames });
@@ -1202,6 +1425,9 @@ export class GameRoom {
       }
       this.stopAllDrones('start');
       this.droneUses = { A: 0, B: 0 };
+      this.casStop('start', true); // v108
+      this.casUses = { A: 0, B: 0 };
+      this.casCooldownUntil = { A: 0, B: 0 };
       this.pregenerateEventVoices();
       this.healTokens.clear();
       this.clearAllHealGrace();
@@ -1271,6 +1497,10 @@ export class GameRoom {
       this.notifyBench();
       this.broadcastState();
       return;
+    }
+
+    if (conn.role === 'hq' && msg.type === 'casCancel') {
+      this.casStop('hq'); this.broadcastState(); return;
     }
 
     if (conn.role === 'hq' && msg.type === 'end') {
@@ -1390,7 +1620,8 @@ export class GameRoom {
 
     // v107: GPS map messages (map / HQ-map connections only)
     if (msg.type === 'pos' || msg.type === 'mark' ||
-        msg.type === 'markDelete' || msg.type === 'cas') {
+        msg.type === 'markDelete' || msg.type === 'cas' ||
+        msg.type === 'casCancel' || msg.type === 'casBulk') {
       if (conn.role !== 'map' && conn.role !== 'maphq') return;
       const lat = Number(msg.lat), lng = Number(msg.lng);
       const validLL = Number.isFinite(lat) && Number.isFinite(lng) &&
@@ -1429,14 +1660,59 @@ export class GameRoom {
         this.mapSend(mark.team, { type: 'markDelete', id: mark.id });
         return;
       }
-      // cas: a request only -- no game effect; HQ confirms any判定
-      if (!validLL) return;
-      const team = conn.role === 'maphq' ? (msg.team === 'B' ? 'B' : 'A') : conn.team;
-      const cas = { id: 'c' + (++this.mapSeq), team, name: conn.name || '本部',
-        lat, lng, radius: Math.max(5, Math.min(500, Number(msg.radius) || 30)), ts: Date.now() };
-      this.casReqs.set(cas.id, cas);
-      if (this.casReqs.size > 50) this.casReqs.delete(this.casReqs.keys().next().value);
-      this.mapSend(team, { type: 'cas', cas });
+      // v108 CAS request: auto-launch, no HQ approval. Only roles
+      // with the CAS toggle (game snapshot) may request; HQ map may
+      // strike arbitrarily for either team (no count/cooldown).
+      if (msg.type === 'cas') {
+        const fail = (reason) => this.send(ws,
+          { type: 'casResult', ok: false, reason });
+        if (!validLL) { fail('bad-coord'); return; }
+        const type = CAS_TYPES.includes(msg.casType) ? msg.casType : null;
+        if (!type) { fail('bad-type'); return; }
+        if (this.phase !== 'playing' || this.gameMode === 'nobt') {
+          fail('not-playing'); return;
+        }
+        if (this.casActive) { fail('busy'); return; } // simultaneous NG
+        if (conn.role === 'maphq') {
+          const team = msg.team === 'B' ? 'B' : 'A';
+          this.casLaunch(team, 'maphq', '本部', type, lat, lng, true);
+          this.send(ws, { type: 'casResult', ok: true });
+          return;
+        }
+        const me = this.players.get(conn.key);
+        if (!me || !me.inGame) { fail('not-in-game'); return; }
+        if (me.status === 'retired') { fail('retired'); return; }
+        if (!this.roleOf(me, true).cas) { fail('not-cas-role'); return; }
+        const maxUses = this.casSettings.maxUses;
+        if (maxUses > 0 && (this.casUses[me.team] || 0) >= maxUses) {
+          fail('use-limit'); return;
+        }
+        if (Date.now() < (this.casCooldownUntil[me.team] || 0)) {
+          fail('cooldown'); return;
+        }
+        this.casUses[me.team] = (this.casUses[me.team] || 0) + 1;
+        this.casLaunch(me.team, me.key, me.name, type, lat, lng, false);
+        this.send(ws, { type: 'casResult', ok: true });
+        return;
+      }
+      // cancel: requester or HQ only, no deadline (until impact)
+      if (msg.type === 'casCancel') {
+        const c = this.casActive;
+        if (!c) return;
+        if (conn.role === 'maphq' || conn.key === c.requesterKey) {
+          this.casStop(conn.role === 'maphq' ? 'hq' : 'requester');
+          this.broadcastState();
+        }
+        return;
+      }
+      // HQ bulk injury/retire/random for a mesh-cell selection
+      if (msg.type === 'casBulk') {
+        if (conn.role !== 'maphq') return;
+        const keys = Array.isArray(msg.keys) ? msg.keys.slice(0, 200) : [];
+        const n = this.casBulk(keys, String(msg.mode || 'injure'));
+        this.send(ws, { type: 'casBulkResult', ok: true, count: n });
+        return;
+      }
       return;
     }
 
@@ -1583,6 +1859,8 @@ export class GameRoom {
     this.clearMapData(); // v107: marks / CAS requests do not carry over
     this.stopAllDrones('reset');
     this.droneUses = { A: 0, B: 0 };
+    this.casUses = { A: 0, B: 0 }; // v108
+    this.casCooldownUntil = { A: 0, B: 0 };
     this.healTokens.clear();
     this.clearAllHealGrace();
     this.shooterMap.clear();
@@ -1599,6 +1877,7 @@ export class GameRoom {
 
   endGame(winner, draw) {
     if (this.phase !== 'playing') return;
+    this.casStop('end'); // v108: no impact after the game ends
     this.stopAllDrones('end');
     if (this.gameMode === 'nobt') { winner = null; draw = false; }
     this.healTokens.clear();
