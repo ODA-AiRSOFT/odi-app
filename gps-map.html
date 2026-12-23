@@ -77,6 +77,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 .castypes button{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:10px;padding:10px 6px;font-size:14px;cursor:pointer;text-align:left}
 .castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
 .castypes small{display:block;font-size:11px;opacity:.75;margin-top:2px}
+@media (orientation:portrait){#status{top:70px;max-width:92vw}}
 @media (max-height:430px){.btn{width:46px;height:46px}#compass{width:64px;height:64px}#bottom{min-height:50px}#leftbtns{bottom:74px}#scale{bottom:74px}}
 </style>
 </head>
@@ -423,21 +424,59 @@ function updateBottom(){
 function setStatus(html){$('status').innerHTML=html;}
 
 // ---------- GPS ----------
+// v109: on iOS/Bluefy the permission prompt may never appear when
+// watchPosition starts without a user gesture (e.g. TAC opens this
+// page in a new tab), so neither callback fires and the status sat
+// on "GPS取得中…" forever. Fixes: quick coarse fix first, a watchdog
+// that surfaces the stuck state with guidance, tap-to-retry from a
+// real gesture, detailed error text, low-accuracy fallback.
 let firstFix=true,lastSent=0,lastSentPos=null;
+let gpsWatchId=null,gpsTimer=null,gpsGot=false,gpsTriedLow=false;
+function onGpsPos(pos){
+  gpsGot=true;clearTimeout(gpsTimer);
+  const c=pos.coords;
+  me={lat:c.latitude,lng:c.longitude,acc:c.accuracy,heading:c.heading,speed:c.speed,ts:pos.timestamp};
+  if(firstFix){firstFix=false;center={lat:me.lat,lng:me.lng};}
+  if(follow)center={lat:me.lat,lng:me.lng};
+  setStatus('<b>'+(HQ?'本部':myTeam+'チーム')+'</b> '+(myName||'')+'　精度 ±'+Math.round(c.accuracy)+'m');
+  maybeSendPos();draw();
+}
+function onGpsErr(err){
+  clearTimeout(gpsTimer);
+  const names={1:'位置情報が許可されていません（設定でこのサイト／アプリの位置情報を許可してください）',
+    2:'位置を取得できません（電波の良い場所で再試行）',3:'位置取得が時間切れです'};
+  setStatus((names[err.code]||'位置情報エラー')+'　タップで再試行');
+  if((err.code===2||err.code===3)&&!gpsTriedLow){
+    gpsTriedLow=true;
+    try{navigator.geolocation.getCurrentPosition(onGpsPos,()=>{},
+      {enableHighAccuracy:false,timeout:15000,maximumAge:60000});}catch(e){}
+  }
+}
 function startGps(){
   if(!navigator.geolocation){setStatus('この端末は位置情報を取得できません');return;}
-  navigator.geolocation.watchPosition(pos=>{
-    const c=pos.coords;
-    me={lat:c.latitude,lng:c.longitude,acc:c.accuracy,heading:c.heading,speed:c.speed,ts:pos.timestamp};
-    if(firstFix){firstFix=false;center={lat:me.lat,lng:me.lng};}
-    if(follow)center={lat:me.lat,lng:me.lng};
-    setStatus('<b>'+(HQ?'本部':myTeam+'チーム')+'</b> '+(myName||'')+'　精度 ±'+Math.round(c.accuracy)+'m');
-    maybeSendPos();draw();
-  },err=>{
-    const names={1:'位置情報が許可されていません',2:'位置を取得できません',3:'位置取得が時間切れです'};
-    setStatus(names[err.code]||'位置情報エラー');
-  },{enableHighAccuracy:true,timeout:20000,maximumAge:1000});
+  if(gpsWatchId!==null){try{navigator.geolocation.clearWatch(gpsWatchId);}catch(e){}gpsWatchId=null;}
+  gpsGot=false;gpsTriedLow=false;
+  setStatus('GPS取得中…（許可ダイアログが出たら許可）');
+  if(navigator.permissions&&navigator.permissions.query){
+    navigator.permissions.query({name:'geolocation'}).then(r=>{
+      if(r.state==='denied'&&!gpsGot)
+        setStatus('位置情報が許可されていません（設定で許可してください）　タップで再試行');
+    }).catch(()=>{});
+  }
+  // quick coarse/cached fix so the map centers even before GPS locks
+  try{navigator.geolocation.getCurrentPosition(onGpsPos,()=>{},
+    {enableHighAccuracy:false,timeout:8000,maximumAge:60000});}catch(e){}
+  gpsWatchId=navigator.geolocation.watchPosition(onGpsPos,onGpsErr,
+    {enableHighAccuracy:true,timeout:20000,maximumAge:1000});
+  clearTimeout(gpsTimer);
+  gpsTimer=setTimeout(()=>{
+    if(!gpsGot&&!me){
+      setStatus('GPS未取得：この表示をタップして再試行（位置情報の許可を確認）');
+      toast('GPSが取得できていません。上の表示をタップして再試行してください');
+    }
+  },12000);
 }
+$('status').addEventListener('click',()=>{if(!me)startGps();});
 function maybeSendPos(){
   if(!me||!ws||ws.readyState!==1||!joinedMap)return;
   const now=Date.now();
@@ -532,7 +571,8 @@ $('b-zin').addEventListener('click',()=>{zoom=clamp(zoom+.5,14,20);draw();});
 $('b-zout').addEventListener('click',()=>{zoom=clamp(zoom-.5,14,20);draw();});
 $('b-follow').addEventListener('click',()=>{
   follow=true;$('b-follow').classList.add('on');
-  if(me)center={lat:me.lat,lng:me.lng};draw();});
+  if(me)center={lat:me.lat,lng:me.lng};else startGps();
+  draw();});
 $('b-layer').addEventListener('click',()=>{
   // v108: satellite -> standard -> pale (淡色)
   layer=layer==='photo'?'map':layer==='map'?'pale':'photo';
