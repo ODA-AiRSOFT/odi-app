@@ -14,25 +14,34 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 .btn svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .btn.on{background:var(--accent);color:#000;border-color:var(--accent)}
 .btn:active{transform:scale(.96)}
-#topleft{position:fixed;top:10px;left:10px;display:flex;gap:8px;align-items:center;z-index:5}
+/* v114 layout: CAS/マーク bottom-left, compass/mesh/follow right column,
+   GPS status top-left, popups fixed to the right side. Both side
+   margins reserve the larger safe-area inset (front-camera notch). */
+:root{--edge:max(12px,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
+ --bedge:max(12px,env(safe-area-inset-bottom,0px))}
+#b-back{position:fixed;top:10px;left:var(--edge);z-index:5}
+body.embed #b-back{display:none}
+#bottomleft{position:fixed;left:var(--edge);bottom:var(--bedge);display:flex;gap:10px;z-index:5}
+#rightcol{position:fixed;top:10px;right:var(--edge);display:flex;flex-direction:column;
+ align-items:flex-end;gap:10px;z-index:5}
+body.pop-open #compass{visibility:hidden}
 #meshchip{height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);color:#fff;padding:0 14px;display:flex;gap:6px;align-items:center;font-size:15px;cursor:pointer}
 #meshchip svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8}
-#status{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;max-width:46vw;overflow:hidden;text-overflow:ellipsis}
+#status{position:fixed;top:10px;left:var(--edge);z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;max-width:min(46vw,420px);overflow:hidden;text-overflow:ellipsis}
+body:not(.embed) #status{top:72px}
 #status b{color:var(--accent)}
-#compass{position:fixed;top:10px;right:10px;width:76px;height:76px;z-index:5;border-radius:50%;border:1px solid var(--line);background:var(--panel);cursor:pointer;padding:0;color:#fff}
+#compass{width:76px;height:76px;border-radius:50%;border:1px solid var(--line);background:var(--panel);cursor:pointer;padding:0;color:#fff;flex:0 0 auto}
 #compass svg{width:100%;height:100%}
-#casbtn{width:auto;height:52px;border-radius:26px;padding:0 20px;background:var(--accent);color:#000;border-color:var(--accent);font-family:"Bebas Neue","Arial Narrow",system-ui,sans-serif;font-size:24px;font-weight:700;letter-spacing:.08em}
-#scale{position:fixed;left:12px;bottom:56px;z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000}
+#casbtn{width:auto;height:52px;border-radius:26px;padding:0 24px;background:var(--accent);color:#000;border-color:var(--accent);font-family:"Bebas Neue","Arial Narrow",system-ui,sans-serif;font-size:24px;font-weight:700;letter-spacing:.08em}
+#b-mark{width:auto;height:52px;border-radius:26px;padding:0 24px;background:var(--accent);color:#000;border-color:var(--accent);font-size:16px;font-weight:700}
+#b-mark.on{background:#fff;border-color:#fff;color:#000}
+#scale{position:fixed;right:var(--edge);bottom:calc(var(--bedge) + 22px);z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000;text-align:right}
 #scalebar{height:5px;border-left:2px solid #fff;border-right:2px solid #fff;border-bottom:2px solid #fff;margin-top:2px}
-#attr{position:fixed;right:8px;bottom:48px;z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
+#attr{position:fixed;right:var(--edge);bottom:var(--bedge);z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
 #attr a{color:#ddd}
-#bottom{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);display:flex;gap:12px;align-items:center;padding:2px 10px calc(2px + env(safe-area-inset-bottom));font-size:11px;min-height:40px;overflow-x:auto;white-space:nowrap}
-#bottom .lab{color:var(--mut);font-size:9px;display:block;line-height:1.1}
-#bottom .val{font-size:14px;line-height:1.15}
-#bottom .val.big{font-size:16px;color:var(--accent)}
 .pop{position:fixed;z-index:8;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none}
 .pop.show{display:block}
-#meshpop{top:70px;left:10px;width:230px}
+#meshpop{top:158px;right:var(--edge);width:min(230px,calc(100vw - 24px))}
 #meshpop h3,#caspop h3{margin:0 0 8px;font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:999px;padding:7px 11px;font-size:14px;cursor:pointer}
@@ -40,15 +49,20 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 .stepper{display:flex;align-items:center;gap:10px;margin-top:10px}
 .stepper button{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:20px}
 .stepper .num{font-size:24px;min-width:64px;text-align:center}
-#caspop{left:10px;top:70px;width:min(320px,92vw);max-height:calc(100dvh - 124px);overflow-y:auto}
+#caspop{right:var(--edge);top:10px;width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 20px);overflow-y:auto}
 #caspop .coord{font-size:20px;color:var(--accent);word-break:break-all}
 #caspop p{margin:6px 0;color:var(--mut);font-size:12px;line-height:1.5}
 .wide{width:100%;height:46px;border:none;border-radius:10px;background:var(--accent);color:#000;font-size:16px;font-weight:700;cursor:pointer;margin-top:8px}
 .ghost{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:#fff;font-size:14px;cursor:pointer;margin-top:6px}
-#selinfo{position:fixed;left:50%;transform:translateX(-50%);bottom:48px;z-index:7;background:rgba(10,10,10,.92);border:1px solid var(--accent);border-radius:12px;padding:8px 12px;display:none;align-items:center;gap:12px;font-size:13px;max-width:92vw}
-#selinfo.show{display:flex}
-#selinfo button{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;display:flex;align-items:center;justify-content:center}
-#selinfo button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+#selinfo{position:fixed;right:var(--edge);top:10px;z-index:7;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none;width:min(340px,calc(100vw - 24px))}
+#selinfo h3{margin:0 0 6px;font-size:16px}
+#seltext{white-space:pre-line;line-height:1.6;font-size:14px}
+#seltext .coord{color:var(--accent);font-size:18px}
+.selbtns{display:flex;gap:8px;margin-top:10px}
+.selbtns button{flex:1;height:42px;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer}
+#seldel{border:1px solid var(--ng);background:transparent;color:#ff7a6e}
+#selclose{border:1px solid var(--line);background:transparent;color:#fff}
+#selinfo.show{display:block}
 #setup{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;padding:16px}
 #setup.show{display:flex}
 #setup .card{background:#111;border:1px solid var(--line);border-radius:16px;padding:18px;width:min(420px,94vw)}
@@ -56,24 +70,27 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 #setup p{color:var(--mut);font-size:13px;line-height:1.6}
 #setup label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
 #setup input,#setup select{width:100%;height:46px;border-radius:10px;border:1px solid var(--line);background:#000;color:#fff;padding:0 12px;font-size:16px}
-#toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:9;background:rgba(10,10,10,.92);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;display:none;white-space:nowrap}
-#casmodal{position:fixed;inset:0;z-index:15;background:rgba(0,0,0,.8);display:none;align-items:center;justify-content:center;padding:16px}
-#casmodal.show{display:flex}
-#casmodal .card{background:#0d0d0d;border:1px solid var(--accent);border-radius:16px;padding:18px;width:min(440px,94vw);text-align:center}
-#casmodal .ttl{font-size:20px;font-weight:700}
-#casmodal .cd{font-size:56px;color:var(--accent);line-height:1.1}
-#casmodal .stage{color:var(--mut);font-size:14px;margin:4px 0 10px}
-#casbar{height:10px;background:#222;border-radius:5px;overflow:hidden}
+#toast{position:fixed;top:56px;left:var(--edge);z-index:9;background:rgba(10,10,10,.92);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;display:none;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
+body:not(.embed) #toast{top:118px}
+#casmodal{position:fixed;right:var(--edge);top:10px;z-index:15;display:none;width:min(340px,calc(100vw - 24px))}
+#casmodal.show{display:block}
+#casmodal .card{background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:left;display:flex;flex-direction:column;max-height:calc(100dvh - 20px);overflow-y:auto}
+#casmodal .ttl{font-size:17px;font-weight:700;order:1}
+#casmodal .cd{font-size:34px;color:var(--accent);line-height:1.15;order:3}
+#casmodal .stage{color:var(--mut);font-size:13px;margin:2px 0 8px;order:4}
+#casbar{height:10px;background:#222;border-radius:5px;overflow:hidden;order:5}
 #casbar i{display:block;height:100%;background:var(--accent);width:0}
-#casmodal .coord{font-size:15px;margin-top:10px;word-break:break-all}
-#gpsbtn{position:fixed;left:50%;transform:translateX(-50%);bottom:150px;z-index:9;display:none;background:var(--accent);color:#000;border:none;border-radius:999px;padding:14px 22px;font-size:16px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.6)}
+#casmodal .coord{font-size:17px;color:var(--accent);margin-top:4px;word-break:break-all;order:2}
+#casmcancel{order:6}#casmclose{order:7}
+#gpsbtn{position:fixed;left:var(--edge);top:56px;z-index:9;display:none;background:var(--accent);color:#000;border:none;border-radius:999px;padding:12px 20px;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.6);max-width:calc(100vw - 24px)}
+body:not(.embed) #gpsbtn{top:118px}
 #gpsbtn.show{display:block}
 .castypes{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}
 .castypes button{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:10px;padding:10px 6px;font-size:14px;cursor:pointer;text-align:left}
 .castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
 .castypes small{display:block;font-size:11px;opacity:.75;margin-top:2px}
-@media (orientation:portrait){#status{top:70px;max-width:92vw}}
-@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn{height:44px;font-size:21px}#compass{width:60px;height:60px}#bottom{min-height:38px}#scale{bottom:50px}#caspop{top:62px;max-height:calc(100dvh - 112px)}}
+@media (orientation:portrait){#status{max-width:calc(100vw - 120px)}}
+@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn,#b-mark{height:44px}#casbtn{font-size:21px}#compass{width:60px;height:60px}#meshpop{top:124px}}
 </style>
 </head>
 <body>
@@ -95,14 +112,9 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </defs></svg>
 
-<div id="topleft">
-  <button class="btn" id="b-back" title="状態画面へ戻る" aria-label="状態画面へ戻る"><svg><use href="#i-back"/></svg></button>
-  <button id="meshchip" title="メッシュ間隔" aria-label="メッシュ間隔"><svg><use href="#i-grid"/></svg><span class="num" id="meshval">10m</span></button>
-  <button class="btn" id="b-mark" title="マーキング" aria-label="マーキング"><svg><use href="#i-pinadd"/></svg></button>
-  <button class="btn on" id="b-follow" title="現在地へ／追従" aria-label="現在地へ／追従"><svg><use href="#i-myloc"/></svg></button>
-  <button class="btn" id="casbtn" title="CAS要請" aria-label="CAS要請">CAS</button>
-</div>
+<button class="btn" id="b-back" title="状態画面へ戻る" aria-label="状態画面へ戻る"><svg><use href="#i-back"/></svg></button>
 <div id="status">GPS取得中…</div>
+<div id="rightcol">
 <button id="compass" title="コンパス（タップで方位センサー許可）" aria-label="コンパス">
   <svg viewBox="0 0 100 100"><g id="dial">
     <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(255,255,255,.35)"/>
@@ -117,6 +129,13 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
     <text x="19" y="57" text-anchor="middle" font-size="18" fill="#fff" font-weight="800">W</text>
   </g><path d="M50 30 L55 50 L50 45 L45 50 Z" fill="#ffa500"/><text id="hdgtxt" x="50" y="63" text-anchor="middle" font-size="13" fill="#fff">---°</text></svg>
 </button>
+  <button id="meshchip" title="メッシュ間隔" aria-label="メッシュ間隔"><svg><use href="#i-grid"/></svg><span class="num" id="meshval">10m</span></button>
+  <button class="btn on" id="b-follow" title="現在地へ／追従" aria-label="現在地へ／追従"><svg><use href="#i-myloc"/></svg></button>
+</div>
+<div id="bottomleft">
+  <button class="btn" id="casbtn" title="CAS要請" aria-label="CAS要請">CAS</button>
+  <button class="btn" id="b-mark" title="マーキング" aria-label="マーキング">マーク</button>
+</div>
 <div id="scale"><span id="scalelab">50 m</span><div id="scalebar"></div></div>
 <div id="attr">出典：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a></div>
 
@@ -155,21 +174,11 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 </div></div>
 
 <button id="gpsbtn">位置情報を許可してGPS開始</button>
-<div id="selinfo"><span id="seltext"></span>
-  <button id="seldel" title="削除" aria-label="削除"><svg><use href="#i-trash"/></svg></button>
-  <button id="selclose" title="閉じる" aria-label="閉じる"><svg><use href="#i-x"/></svg></button>
+<div id="selinfo"><h3 id="seltitle">マーク</h3><div id="seltext"></div>
+  <div class="selbtns"><button id="seldel">削除</button>
+  <button id="selclose">閉じる</button></div>
 </div>
 <div id="toast"></div>
-
-<div id="bottom">
-  <div><span class="lab">現在地</span><span class="val num" id="b-latlng">- , -</span></div>
-  <div><span class="lab">精度</span><span class="val num" id="b-acc">-</span></div>
-  <div><span class="lab">MGRS（現在地）</span><span class="val big num" id="b-mgrs">-</span></div>
-  <div><span class="lab">MGRS（中央照準）</span><span class="val num" id="b-mgrs-c">-</span></div>
-  <div><span class="lab">方位／速度</span><span class="val num" id="b-hdg">- / -</span></div>
-  <div><span class="lab">味方</span><span class="val num" id="b-allies">0</span></div>
-  <div><span class="lab">接続</span><span class="val" id="b-conn">-</span></div>
-</div>
 
 <div id="setup"><div class="card">
   <h2>ODi GPS MAP</h2>
@@ -392,16 +401,7 @@ let toastTimer=null;
 function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block';
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',2600);}
 function fmtHdg(h){return h==null||!isFinite(h)?'---°':String(Math.round((h%360+360)%360)).padStart(3,'0')+'°';}
-function updateBottom(){
-  $('b-mgrs-c').textContent=mgrs(center.lat,center.lng);
-  if(me){
-    $('b-latlng').textContent=me.lat.toFixed(6)+', '+me.lng.toFixed(6);
-    $('b-acc').textContent='±'+Math.round(me.acc||0)+' m';
-    $('b-mgrs').textContent=mgrs(me.lat,me.lng);
-    const h=compassHdg!=null?compassHdg:me.heading;
-    $('b-hdg').textContent=fmtHdg(h)+' / '+(me.speed!=null&&isFinite(me.speed)?(me.speed*3.6).toFixed(1)+' km/h':'-');
-  }
-  $('b-allies').textContent=String([...allies.values()].filter(p=>p.key!==myKey).length);
+function updateBottom(){ // v114: bottom bar abolished; compass only
   const h=compassHdg!=null?compassHdg:(me?me.heading:null);
   $('hdgtxt').textContent=fmtHdg(h);
   $('dial').setAttribute('transform','rotate('+(-(h||0))+' 50 50)');
@@ -554,10 +554,11 @@ function onTap(x,y){
 }
 function showSel(){
   if(!selected)return;const o=selected.obj;
-  let txt=(selected.kind==='mark'?(o.label||'マーク'):o.name)+'　'+mgrs(o.lat,o.lng);
-  if(me)txt+='　'+Math.round(haversine(me.lat,me.lng,o.lat,o.lng))+'m / '+fmtHdg(bearing(me.lat,me.lng,o.lat,o.lng));
-  $('seltext').textContent=txt;
-  $('seldel').style.display=selected.kind==='mark'?'flex':'none';
+  $('seltitle').textContent=selected.kind==='mark'?(o.label||'マーク'):o.name;
+  let txt='<span class="coord num">'+mgrs(o.lat,o.lng)+'</span>';
+  if(me)txt+='\n距離 '+Math.round(haversine(me.lat,me.lng,o.lat,o.lng))+'m ／ 方位 '+fmtHdg(bearing(me.lat,me.lng,o.lat,o.lng));
+  $('seltext').innerHTML=txt;
+  $('seldel').style.display=selected.kind==='mark'?'block':'none';
   $('selinfo').classList.add('show');
 }
 $('selclose').addEventListener('click',()=>{selected=null;$('selinfo').classList.remove('show');draw();});
@@ -664,7 +665,7 @@ function casStage(c,remain){
 }
 function casShowStepper(){
   const c=casActive;if(!c)return;
-  $('casmtitle').textContent='CAS '+CAS_NAMES[c.type]+'（'+c.team+'チーム）';
+  $('casmtitle').textContent=(HQ?'CAS任意爆撃中：':'CAS要請中：')+CAS_NAMES[c.type];
   $('casmcoord').textContent=c.lat!=null?mgrs(c.lat,c.lng)+'　半径'+c.radius+'m':'';
   $('casmcancel').style.display=(HQ||casMine)?'block':'none';
   $('casmodal').classList.add('show');
@@ -717,7 +718,6 @@ function sendWs(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o));}
 function connect(){
   if(ws){ws.onclose=null;try{ws.close();}catch(e){}}
   clearInterval(pingTimer);joinedMap=false;
-  $('b-conn').textContent='接続中';
   ws=new WebSocket(serverUrl);
   ws.onopen=()=>{
     if(HQ)sendWs({type:'join',role:'maphq',pass:localStorage.getItem('odi-hq-pass')||''});
@@ -725,14 +725,13 @@ function connect(){
       pass:localStorage.getItem('odi-player-pass')||''});
     pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);
   };
-  ws.onclose=()=>{joinedMap=false;$('b-conn').textContent='切断';
+  ws.onclose=()=>{if(joinedMap)toast('サーバー切断…再接続中');joinedMap=false;
     clearInterval(pingTimer);setTimeout(connect,3000);};
-  ws.onerror=()=>{$('b-conn').textContent='エラー';};
+  ws.onerror=()=>{};
   ws.onmessage=ev=>{
     let m;try{m=JSON.parse(ev.data);}catch(e){return;}
     if(m.type==='mapJoined'){joinedMap=true;myKey=m.key;
       if(m.team)myTeam=m.team;if(m.name)myName=m.name;
-      $('b-conn').textContent=HQ?'本部':'接続中';
       allies.clear();marks.clear();casReqs.clear();
       for(const p of m.positions||[])allies.set(p.key,p);
       for(const k of m.marks||[])marks.set(k.id,k);
@@ -754,7 +753,7 @@ function connect(){
     else if(m.type==='casResult'&&!m.ok){toast(CAS_FAIL[m.reason]||'要請できませんでした');}
     else if(m.type==='mapClear'){marks.clear();casReqs.clear();draw();}
     else if(m.type==='joinRejected'||m.type==='auth'&&m.ok===false){
-      joinedMap=false;$('b-conn').textContent='要パスワード';
+      joinedMap=false;
       showSetup(HQ?'本部パスワードを入力してください':'参加者パスワードが違うか、待機部屋がクローズ中です');}
   };
 }
@@ -777,6 +776,15 @@ $('s-go').addEventListener('click',()=>{
   connect();startGps();
 });
 // ---------- init ----------
+document.body.classList.toggle('hq',HQ);
+document.body.classList.toggle('embed',qs.get('embed')==='1');
+// v114: any right-side popup hides the compass underneath it
+(()=>{const pops=['caspop','meshpop','selinfo','casmodal'].map($);
+  const sync=()=>document.body.classList.toggle('pop-open',
+    pops.some(el=>el.classList.contains('show')));
+  const mo=new MutationObserver(sync);
+  pops.forEach(el=>mo.observe(el,{attributes:true,attributeFilter:['class']}));
+  sync();})();
 setMesh(meshM);
 resize();
 try{navigator.wakeLock&&navigator.wakeLock.request('screen');}catch(e){}
