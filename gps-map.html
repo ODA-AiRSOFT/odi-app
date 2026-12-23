@@ -21,16 +21,15 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 #status b{color:var(--accent)}
 #compass{position:fixed;top:10px;right:10px;width:76px;height:76px;z-index:5;border-radius:50%;border:1px solid var(--line);background:var(--panel);cursor:pointer;padding:0;color:#fff}
 #compass svg{width:100%;height:100%}
-#rightbtns{position:fixed;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:5}
-#leftbtns{position:fixed;left:10px;bottom:86px;display:flex;flex-direction:column;gap:8px;z-index:5}
-#scale{position:fixed;left:74px;bottom:86px;z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000}
+#casbtn{width:auto;height:52px;border-radius:26px;padding:0 20px;background:var(--accent);color:#000;border-color:var(--accent);font-family:"Bebas Neue","Arial Narrow",system-ui,sans-serif;font-size:24px;font-weight:700;letter-spacing:.08em}
+#scale{position:fixed;left:12px;bottom:56px;z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000}
 #scalebar{height:5px;border-left:2px solid #fff;border-right:2px solid #fff;border-bottom:2px solid #fff;margin-top:2px}
-#attr{position:fixed;right:8px;bottom:64px;z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
+#attr{position:fixed;right:8px;bottom:48px;z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
 #attr a{color:#ddd}
-#bottom{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);display:flex;gap:14px;align-items:center;padding:6px 12px calc(6px + env(safe-area-inset-bottom));font-size:12px;min-height:56px;overflow-x:auto;white-space:nowrap}
-#bottom .lab{color:var(--mut);font-size:10px;display:block}
-#bottom .val{font-size:16px}
-#bottom .val.big{font-size:19px;color:var(--accent)}
+#bottom{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);display:flex;gap:12px;align-items:center;padding:2px 10px calc(2px + env(safe-area-inset-bottom));font-size:11px;min-height:40px;overflow-x:auto;white-space:nowrap}
+#bottom .lab{color:var(--mut);font-size:9px;display:block;line-height:1.1}
+#bottom .val{font-size:14px;line-height:1.15}
+#bottom .val.big{font-size:16px;color:var(--accent)}
 .pop{position:fixed;z-index:8;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none}
 .pop.show{display:block}
 #meshpop{top:70px;left:10px;width:230px}
@@ -41,12 +40,12 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 .stepper{display:flex;align-items:center;gap:10px;margin-top:10px}
 .stepper button{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:20px}
 .stepper .num{font-size:24px;min-width:64px;text-align:center}
-#caspop{left:74px;bottom:86px;width:270px}
+#caspop{left:10px;top:70px;width:min(320px,92vw);max-height:calc(100dvh - 124px);overflow-y:auto}
 #caspop .coord{font-size:20px;color:var(--accent);word-break:break-all}
 #caspop p{margin:6px 0;color:var(--mut);font-size:12px;line-height:1.5}
 .wide{width:100%;height:46px;border:none;border-radius:10px;background:var(--accent);color:#000;font-size:16px;font-weight:700;cursor:pointer;margin-top:8px}
 .ghost{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:#fff;font-size:14px;cursor:pointer;margin-top:6px}
-#selinfo{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;z-index:7;background:rgba(10,10,10,.92);border:1px solid var(--accent);border-radius:12px;padding:8px 12px;display:none;align-items:center;gap:12px;font-size:13px;max-width:92vw}
+#selinfo{position:fixed;left:50%;transform:translateX(-50%);bottom:48px;z-index:7;background:rgba(10,10,10,.92);border:1px solid var(--accent);border-radius:12px;padding:8px 12px;display:none;align-items:center;gap:12px;font-size:13px;max-width:92vw}
 #selinfo.show{display:flex}
 #selinfo button{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;display:flex;align-items:center;justify-content:center}
 #selinfo button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
@@ -74,7 +73,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 .castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
 .castypes small{display:block;font-size:11px;opacity:.75;margin-top:2px}
 @media (orientation:portrait){#status{top:70px;max-width:92vw}}
-@media (max-height:430px){.btn{width:46px;height:46px}#compass{width:64px;height:64px}#bottom{min-height:50px}#leftbtns{bottom:74px}#scale{bottom:74px}}
+@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn{height:44px;font-size:21px}#compass{width:60px;height:60px}#bottom{min-height:38px}#scale{bottom:50px}#caspop{top:62px;max-height:calc(100dvh - 112px)}}
 </style>
 </head>
 <body>
@@ -91,15 +90,17 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 <symbol id="i-myloc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="7"/></symbol>
 <symbol id="i-pinadd" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.4-6.5-10.2A6.5 6.5 0 0 1 12 4a6.5 6.5 0 0 1 6.5 6.8C18.5 15.6 12 21 12 21Z"/><path d="M12 8v6M9 11h6"/></symbol>
 <symbol id="i-cas" viewBox="0 0 24 24"><path d="M21 15.5v-2l-8-4.5V3.2a1.2 1.2 0 0 0-2 0V9L3 13.5v2l8-2.3v4.6l-2.5 1.7v1.5L12 20l3.5 1v-1.5L13 17.8v-4.6Z" fill="currentColor" stroke="none"/></symbol>
-<symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7M6 9.5V20h12V9.5"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 </defs></svg>
 
 <div id="topleft">
-  <button class="btn" id="b-back" title="ゲーム画面へ戻る" aria-label="ゲーム画面へ戻る"><svg><use href="#i-home"/></svg></button>
-  <button class="btn" id="b-layer" title="衛星写真／イラスト地図 切替" aria-label="衛星写真／イラスト地図 切替"><svg><use href="#i-satellite"/></svg></button>
+  <button class="btn" id="b-back" title="状態画面へ戻る" aria-label="状態画面へ戻る"><svg><use href="#i-back"/></svg></button>
   <button id="meshchip" title="メッシュ間隔" aria-label="メッシュ間隔"><svg><use href="#i-grid"/></svg><span class="num" id="meshval">10m</span></button>
+  <button class="btn" id="b-mark" title="マーキング" aria-label="マーキング"><svg><use href="#i-pinadd"/></svg></button>
+  <button class="btn on" id="b-follow" title="現在地へ／追従" aria-label="現在地へ／追従"><svg><use href="#i-myloc"/></svg></button>
+  <button class="btn" id="casbtn" title="CAS要請" aria-label="CAS要請">CAS</button>
 </div>
 <div id="status">GPS取得中…</div>
 <button id="compass" title="コンパス（タップで方位センサー許可）" aria-label="コンパス">
@@ -116,15 +117,6 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
     <text x="19" y="57" text-anchor="middle" font-size="18" fill="#fff" font-weight="800">W</text>
   </g><path d="M50 30 L55 50 L50 45 L45 50 Z" fill="#ffa500"/><text id="hdgtxt" x="50" y="63" text-anchor="middle" font-size="13" fill="#fff">---°</text></svg>
 </button>
-<div id="rightbtns">
-  <button class="btn" id="b-zin" title="拡大" aria-label="拡大"><svg><use href="#i-plus"/></svg></button>
-  <button class="btn" id="b-zout" title="縮小" aria-label="縮小"><svg><use href="#i-minus"/></svg></button>
-  <button class="btn on" id="b-follow" title="現在地へ／追従" aria-label="現在地へ／追従"><svg><use href="#i-myloc"/></svg></button>
-</div>
-<div id="leftbtns">
-  <button class="btn" id="b-mark" title="マーキング" aria-label="マーキング"><svg><use href="#i-pinadd"/></svg></button>
-  <button class="btn" id="b-cas" title="CAS要請" aria-label="CAS要請"><svg><use href="#i-cas"/></svg></button>
-</div>
 <div id="scale"><span id="scalelab">50 m</span><div id="scalebar"></div></div>
 <div id="attr">出典：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a></div>
 
@@ -137,12 +129,19 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 
 <div class="pop" id="caspop">
   <h3 id="castitle">CAS要請</h3>
-  <div class="castypes" id="castypes"></div>
-  <div class="chips" id="casteam" style="display:none"></div>
-  <div class="coord num" id="cascoord">-</div>
-  <p id="casdetail">目標は画面中央の照準。地図を動かして合わせてください。</p>
-  <button class="wide" id="cassend">この座標で要請する</button>
-  <button class="ghost" id="casclose">閉じる</button>
+  <div id="casstep1">
+    <div class="coord num" id="cascoord">-</div>
+    <p id="casdetail">目標は画面中央の照準。地図を動かして合わせてください。</p>
+    <button class="wide" id="casnext">この座標で進む</button>
+    <button class="ghost" id="casclose">閉じる</button>
+  </div>
+  <div id="casstep2" style="display:none">
+    <div class="coord num" id="cascoord2">-</div>
+    <div class="castypes" id="castypes"></div>
+    <div class="chips" id="casteam" style="display:none"></div>
+    <button class="wide" id="cassend">要請する</button>
+    <button class="ghost" id="casback">座標設定に戻る</button>
+  </div>
 </div>
 
 <div id="casmodal"><div class="card">
@@ -567,20 +566,18 @@ $('seldel').addEventListener('click',()=>{
   selected=null;$('selinfo').classList.remove('show');});
 
 // ---------- controls ----------
-$('b-zin').addEventListener('click',()=>{zoom=clamp(zoom+.5,14,20);draw();});
-$('b-zout').addEventListener('click',()=>{zoom=clamp(zoom-.5,14,20);draw();});
 $('b-follow').addEventListener('click',()=>{
   follow=true;$('b-follow').classList.add('on');
   if(me)center={lat:me.lat,lng:me.lng};else startGps();
   draw();});
-$('b-layer').addEventListener('click',()=>{
-  // v108: satellite -> standard -> pale (淡色)
-  layer=layer==='photo'?'map':layer==='map'?'pale':'photo';
-  $('b-layer').innerHTML='<svg><use href="#i-'+(layer==='photo'?'satellite':'map')+'"/></svg>';
-  toast(layer==='photo'?'衛星写真（空中写真）':layer==='map'?'標準地図':'淡色地図');draw();});
+// v113: map design fixed to satellite (layer switch removed)
 $('b-back').addEventListener('click',()=>{
-  // v110: same-tab navigation both ways (no extra tabs).
-  location.href=HQ?'hq.html':'index.html';});
+  // v113: embedded in the participant screen's TAC tab -> ask the
+  // parent page to switch back to the 状態 tab (no navigation, BLE
+  // stays connected). Standalone (HQ) keeps same-tab navigation.
+  if(qs.get('embed')==='1'&&window.parent!==window)
+    window.parent.postMessage({type:'odi-tac-close'},location.origin);
+  else location.href=HQ?'hq.html':'index.html';});
 $('b-mark').addEventListener('click',()=>{
   markMode=!markMode;$('b-mark').classList.toggle('on',markMode);
   toast(markMode?'地図をタップしてマークを置く':'マーキングをやめた');});
@@ -616,7 +613,6 @@ function renderCasTypes(){
       b.addEventListener('click',()=>{casTeamSel=t;renderCasTypes();});
       tc.appendChild(b);}
   }else tc.style.display='none';
-  $('castitle').textContent=HQ?'CAS任意爆撃（本部）':'CAS要請';
 }
 function updateCasPop(){
   $('cascoord').textContent=mgrs(center.lat,center.lng);
@@ -632,8 +628,21 @@ function updateCasPop(){
   if(casActive)d+=' 現在CAS進行中のため要請できません。';
   $('casdetail').textContent=d;
 }
-$('b-cas').addEventListener('click',()=>{
-  renderCasTypes();updateCasPop();$('caspop').classList.toggle('show');});
+// v113 flow: CAS button -> coordinate setting -> bomb selection
+function casStep(n){
+  $('casstep1').style.display=n===1?'block':'none';
+  $('casstep2').style.display=n===2?'block':'none';
+  $('castitle').textContent=(HQ?'CAS任意爆撃（本部）':'CAS要請')+
+    (n===1?'：座標設定':'：爆撃選択');
+  if(n===2){renderCasTypes();$('cascoord2').textContent=mgrs(center.lat,center.lng);}
+  updateCasPop();
+}
+$('casbtn').addEventListener('click',()=>{
+  const open=$('caspop').classList.contains('show');
+  if(open){$('caspop').classList.remove('show');return;}
+  casStep(1);$('caspop').classList.add('show');});
+$('casnext').addEventListener('click',()=>casStep(2));
+$('casback').addEventListener('click',()=>casStep(1));
 $('casclose').addEventListener('click',()=>$('caspop').classList.remove('show'));
 $('cassend').addEventListener('click',()=>{
   sendWs({type:'cas',casType:casTypeSel,lat:center.lat,lng:center.lng,
