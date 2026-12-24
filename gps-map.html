@@ -722,6 +722,7 @@ function connect(){
   ws.onopen=()=>{
     if(HQ)sendWs({type:'join',role:'maphq',pass:localStorage.getItem('odi-hq-pass')||''});
     else sendWs({type:'join',role:'map',clientId,name:myName,team:myTeam,
+      embed:qs.get('embed')==='1',
       pass:localStorage.getItem('odi-player-pass')||''});
     pingTimer=setInterval(()=>sendWs({type:'ping'}),20000);
   };
@@ -733,8 +734,8 @@ function connect(){
     if(m.type==='mapJoined'){joinedMap=true;myKey=m.key;
       if(m.team)myTeam=m.team;if(m.name)myName=m.name;
       allies.clear();marks.clear();casReqs.clear();
-      for(const p of m.positions||[])allies.set(p.key,p);
-      for(const k of m.marks||[])marks.set(k.id,k);
+      for(const p of m.positions||[])if(HQ||p.team===myTeam)allies.set(p.key,p);
+      for(const k of m.marks||[])if(HQ||k.team===myTeam)marks.set(k.id,k);
       for(const c of m.cas||[])casReqs.set(c.id,c);
       if(m.casSettings)casSettings=m.casSettings;
       if(m.casUses)casUses=m.casUses;
@@ -743,9 +744,10 @@ function connect(){
         casOnStart({cas:m.casActive,side:HQ?'hq':(m.casActive.team===myTeam?'ally':'enemy'),
           mine:m.casActive.requesterKey===myKey});
       lastSent=0;maybeSendPos();draw();}
-    else if(m.type==='pos'){allies.set(m.pos.key,m.pos);draw();}
+    else if(m.type==='pos'){if(HQ||m.pos.team===myTeam)allies.set(m.pos.key,m.pos);
+      else allies.delete(m.pos.key);draw();}
     else if(m.type==='posRemove'){allies.delete(m.key);draw();}
-    else if(m.type==='mark'){marks.set(m.mark.id,m.mark);draw();}
+    else if(m.type==='mark'){if(HQ||m.mark.team===myTeam)marks.set(m.mark.id,m.mark);draw();}
     else if(m.type==='markDelete'){marks.delete(m.id);draw();}
     else if(m.type==='casStart'){casOnStart(m);}
     else if(m.type==='casCancel'){casOnEnd(m,'爆撃中止');}

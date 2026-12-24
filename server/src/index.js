@@ -783,11 +783,53 @@ export class GameRoom {
   // ---- v107 GPS map ----
   // Audience for one team's map data: that team's map connections plus
   // the HQ map. Player/HQ game connections never receive positions.
+  // v122: a map connection's team is NEVER frozen at join time.
+  // The player record is authoritative, so changing team (HQ admin
+  // correction, or rejoining in the lobby) immediately stops the
+  // old team's positions/marks/CAS reaching this connection.
+  // Before this, conn.team stayed at the join-time value and the
+  // TAK iframe (loaded once, never unloaded) kept receiving the
+  // old team's live positions after a team change.
+  mapTeamOf(c) {
+    const rec = (c.key && this.players.get(c.key)) ||
+      (c.clientId && this.players.get(c.clientId));
+    return rec ? rec.team : c.team;
+  }
+  // Push a fresh snapshot to every map connection of this player
+  // (client clears allies/marks on mapJoined) and move the stored
+  // position entry to the new team.
+  syncMapTeam(player, oldTeam) {
+    const pos = this.positions.get(player.key);
+    if (pos && pos.team !== player.team) {
+      if (oldTeam) this.mapSend(oldTeam, { type: 'posRemove', key: player.key });
+      pos.team = player.team; pos.name = player.name;
+      this.mapSend(player.team, { type: 'pos', pos });
+    }
+    for (const [ws, c] of this.clients) {
+      if (c.role !== 'map') continue;
+      if (c.key !== player.key && c.clientId !== player.key) continue;
+      c.key = player.key; c.team = player.team; c.name = player.name;
+      this.send(ws, { type: 'mapJoined', key: c.key, team: c.team,
+        name: c.name, ...this.mapSnapshot(c.team) });
+    }
+  }
+  // Player record gone (leave / HQ remove): map connections of
+  // that player must stop receiving any team's data. team=null
+  // matches no audience; a later rejoin re-syncs via syncMapTeam.
+  dropMapTeam(key) {
+    const pos = this.positions.get(key);
+    if (pos && this.positions.delete(key))
+      this.mapSend(pos.team, { type: 'posRemove', key });
+    for (const c of this.clients.values()) {
+      if (c.role === 'map' && (c.key === key || c.clientId === key))
+        c.team = null;
+    }
+  }
   mapAudience(team) {
     const out = [];
     for (const [ws, c] of this.clients) {
       if (c.role === 'maphq') out.push(ws);
-      else if (c.role === 'map' && c.team === team) out.push(ws);
+      else if (c.role === 'map' && team && this.mapTeamOf(c) === team) out.push(ws);
     }
     return out;
   }
@@ -836,10 +878,12 @@ export class GameRoom {
     for (const [ws, c] of this.clients) {
       if (c.role === 'maphq' || c.role === 'hq')
         this.send(ws, { ...obj, cas: full, side: 'hq' });
-      else if (c.role === 'map')
+      else if (c.role === 'map') {
+        const t = this.mapTeamOf(c);
         this.send(ws, { ...obj,
-          cas: c.team === full.team ? full : { ...this.casPublicOf(full), enemy: true },
-          side: c.team === full.team ? 'ally' : 'enemy' });
+          cas: t === full.team ? full : { ...this.casPublicOf(full), enemy: true },
+          side: t === full.team ? 'ally' : 'enemy' });
+      }
       else if (c.role === 'player') {
         const p = this.players.get(c.key);
         if (!p || !p.inGame) continue;
@@ -1240,10 +1284,19 @@ export class GameRoom {
         const clientId = typeof msg.clientId === 'string' && msg.clientId
           ? msg.clientId.slice(0, 64) : null;
         const rec = clientId ? this.players.get(clientId) : null;
+        // v122: the embedded TAK map is for a joined participant
+        // only; without a player record there is no authoritative
+        // team, so do not fall back to a self-declared team there.
+        if (msg.embed && !rec) {
+          conn.role = null; conn.key = null; conn.team = null;
+          this.send(ws, { type: 'joinRejected', reason: 'not-joined', roomOpen: this.roomOpen, ...this.accessInfo() });
+          return;
+        }
         // An existing player record is authoritative for name/team;
         // otherwise the map-only identity is taken as declared (same
         // trust level as joining the game: player password required).
         conn.role = 'map';
+        conn.clientId = clientId;
         conn.key = rec ? rec.key : 'map:' + (clientId || Math.random().toString(36).slice(2, 10));
         conn.team = rec ? rec.team : (msg.team === 'B' ? 'B' : 'A');
         conn.name = rec ? rec.name : String(msg.name || 'no-name').slice(0, 20);
@@ -1320,6 +1373,7 @@ export class GameRoom {
         this.players.set(key, player);
       }
       conn.role = 'player'; conn.key = player.key;
+      this.syncMapTeam(player);
       this.sendJoined(player);
       this.broadcastState();
       this.notifyDroneState(ws, conn);
@@ -1539,8 +1593,10 @@ export class GameRoom {
         this.droneDownFor(p, 'stop');
         const team = msg.team === 'B' ? 'B' : 'A';
         if (p.team !== team) {
+          const oldTeam = p.team;
           p.team = team;
           p.playerId = this.allocId(team, p.key);
+          this.syncMapTeam(p, oldTeam);
           this.sendJoined(p);
         }
       } else if (msg.action === 'role') {
@@ -1594,6 +1650,7 @@ export class GameRoom {
         this.clearHealTokens(p.key);
         this.clearHealGrace(p);
         this.players.delete(p.key);
+        this.dropMapTeam(p.key);
       } else {
         return;
       }
@@ -1615,22 +1672,31 @@ export class GameRoom {
         Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
       if (msg.type === 'pos') {
         if (conn.role !== 'map' || !validLL) return;
+        const team = this.mapTeamOf(conn);
+        if (!team) return; // record gone: no team, no broadcast
+        if (conn.team !== team) { // stale join-time team: resync
+          const rec = this.players.get(conn.key) ||
+            (conn.clientId && this.players.get(conn.clientId));
+          if (rec) this.syncMapTeam(rec, conn.team);
+          else conn.team = team;
+        }
         const now = Date.now();
         if (conn.lastPosAt && now - conn.lastPosAt < 1000) return; // throttle
         conn.lastPosAt = now;
         const pos = {
-          key: conn.key, name: conn.name, team: conn.team, lat, lng,
+          key: conn.key, name: conn.name, team, lat, lng,
           acc: Number.isFinite(Number(msg.acc)) ? Math.max(0, Math.min(10000, Number(msg.acc))) : null,
           heading: Number.isFinite(Number(msg.heading)) ? Number(msg.heading) : null,
           ts: now,
         };
         this.positions.set(conn.key, pos);
-        this.mapSend(conn.team, { type: 'pos', pos });
+        this.mapSend(team, { type: 'pos', pos });
         return;
       }
       if (msg.type === 'mark') {
         if (!validLL) return;
-        const team = conn.role === 'maphq' ? (msg.team === 'B' ? 'B' : 'A') : conn.team;
+        const team = conn.role === 'maphq' ? (msg.team === 'B' ? 'B' : 'A') : this.mapTeamOf(conn);
+        if (!team) return;
         if (this.mapMarks.size >= 200) return;
         const n = [...this.mapMarks.values()].filter(m => m.team === team).length + 1;
         const mark = { id: 'm' + (++this.mapSeq), team, name: conn.name || '本部',
@@ -1642,7 +1708,7 @@ export class GameRoom {
       if (msg.type === 'markDelete') {
         const mark = this.mapMarks.get(String(msg.id || ''));
         if (!mark) return;
-        if (conn.role === 'map' && mark.team !== conn.team) return;
+        if (conn.role === 'map' && mark.team !== this.mapTeamOf(conn)) return;
         this.mapMarks.delete(mark.id);
         this.mapSend(mark.team, { type: 'markDelete', id: mark.id });
         return;
@@ -1712,6 +1778,7 @@ export class GameRoom {
       this.clearHealTokens(me.key);
       this.clearHealGrace(me);
       this.players.delete(me.key);
+      this.dropMapTeam(me.key);
       conn.role = null; conn.key = null;
       this.broadcastState();
       // No checkWipe here: a player leaving (or a stale record being
@@ -1929,8 +1996,9 @@ export class GameRoom {
     if (conn && conn.role === 'map') {
       const still = [...this.clients.values()]
         .some(c => c.role === 'map' && c.key === conn.key);
-      if (!still && this.positions.delete(conn.key))
-        this.mapSend(conn.team, { type: 'posRemove', key: conn.key });
+      const stored = this.positions.get(conn.key);
+      if (!still && stored && this.positions.delete(conn.key))
+        this.mapSend(stored.team, { type: 'posRemove', key: conn.key });
     }
     if (conn && conn.role === 'player') {
       const p = this.players.get(conn.key);
