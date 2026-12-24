@@ -290,6 +290,7 @@ export class GameRoom {
     this.healTokens = new Map(); // v49: one-time QR heal tokens
     this.healTimers = new Map(); // v66: key -> treatment-grace timer
     this.shooterMap = new Map(); // v66: shooterId (team bit incl.) -> player key
+    this.deviceIds = new Map(); // v123: player key -> deviceId (kept for mid-game joins)
     // v80 recon drone: team -> {key,name,sessionId} publisher (SFU
     // session id never leaves the server; viewers subscribe by team
     // and the server verifies team/HQ before touching the SFU)
@@ -807,7 +808,17 @@ export class GameRoom {
     }
     for (const [ws, c] of this.clients) {
       if (c.role !== 'map') continue;
-      if (c.key !== player.key && c.clientId !== player.key) continue;
+      if (c.key !== player.key && c.clientId !== player.key &&
+          c.key !== 'map:' + player.key) continue;
+      // v123: explicitly remove every old-team plot/mark first, so an
+      // already-open TAK never keeps a residual enemy plot even if
+      // the snapshot below is somehow missed. No reload needed.
+      if (oldTeam && oldTeam !== player.team) {
+        for (const q of this.positions.values())
+          if (q.team === oldTeam) this.send(ws, { type: 'posRemove', key: q.key });
+        for (const mk of this.mapMarks.values())
+          if (mk.team === oldTeam) this.send(ws, { type: 'markDelete', id: mk.id });
+      }
       c.key = player.key; c.team = player.team; c.name = player.name;
       this.send(ws, { type: 'mapJoined', key: c.key, team: c.team,
         name: c.name, ...this.mapSnapshot(c.team) });
@@ -1003,6 +1014,80 @@ export class GameRoom {
       phase: this.phase, inGame: !!p.inGame, // v104: reconnect knows bench/participant at once
       roleId: this.roleOf(p, false).id, ...this.droneLimitInfo(p.team),
     });
+  }
+
+  // ---- v123 mid-game join / leave ----
+  // Simple rule (user decision): a non-participant can join mid-game
+  // (armed at once, full HP, same as a normal start), and a
+  // participant can leave mid-game. deviceIds persist for the game
+  // so a late joiner gets a fresh odd id and everyone else's
+  // friendly bitmap is refreshed without a restart.
+  shooterIdOf(p) {
+    const d = this.deviceIds.get(p.key);
+    return d == null ? null : d + 1 + (p.team === 'B' ? 128 : 0);
+  }
+  friendlyFor(p) {
+    if (this.friendlyFire) return [this.shooterIdOf(p)].filter(v => v != null);
+    return [...this.players.values()]
+      .filter(x => x.inGame && x.team === p.team)
+      .map(x => this.shooterIdOf(x)).filter(v => v != null);
+  }
+  startMessage(p) {
+    const role = this.roleOf(p, true);
+    return {
+      type: 'start', gameMode: this.gameMode, playerId: p.playerId,
+      deviceId: this.deviceIds.get(p.key),
+      team: p.team === 'B' ? 1 : 0, friendly: this.friendlyFor(p),
+      allShooters: [...this.shooterMap.keys()],
+      friendlyFire: this.friendlyFire,
+      attack: role.attack, power: Math.round(Math.log2(role.attack)),
+      hp: this.rules.hp,
+      roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
+      selfHeal: !!role.selfHeal, drone: !!role.drone,
+      ...this.droneLimitInfo(p.team),
+      endsAt: this.endsAt, serverNow: Date.now(),
+    };
+  }
+  sendFriendlyUpdates(exceptKey) {
+    if (this.gameMode === 'nobt' || this.phase !== 'playing') return;
+    for (const [ws, c] of this.clients) {
+      if (c.role !== 'player' || c.key === exceptKey) continue;
+      const p = this.players.get(c.key);
+      if (!p || !p.inGame) continue;
+      const role = this.roleOf(p, true);
+      this.send(ws, {
+        type: 'friendlyUpdate', deviceId: this.deviceIds.get(p.key),
+        team: p.team === 'B' ? 1 : 0,
+        power: Math.round(Math.log2(role.attack)),
+        friendly: this.friendlyFor(p),
+        allShooters: [...this.shooterMap.keys()],
+      });
+    }
+  }
+  joinMidGame(p) {
+    if (this.phase !== 'playing' || p.inGame) return false;
+    p.inGame = true; p.ready = true;
+    if (this.gameMode === 'nobt') {
+      this.notifyPlayer(p, { type: 'start', gameMode: 'nobt',
+        endsAt: this.endsAt, serverNow: Date.now() });
+      return true;
+    }
+    p.hp = this.rules.hp; p.status = 'alive'; this.resetParts(p);
+    this.clearHealGrace(p); this.clearHealTokens(p.key);
+    if (!this.deviceIds.has(p.key)) {
+      const used = new Set(this.deviceIds.values());
+      let id = 1; while (used.has(id)) id += 2;
+      this.deviceIds.set(p.key, id);
+    }
+    this.shooterMap.set(this.shooterIdOf(p), p.key);
+    this.notifyPlayer(p, this.startMessage(p));
+    this.sendFriendlyUpdates(p.key);
+    return true;
+  }
+  dropParticipantIds(p) {
+    const shooter = this.shooterIdOf(p);
+    if (shooter != null) this.shooterMap.delete(shooter);
+    this.deviceIds.delete(p.key);
   }
 
   // ---- v80 recon drone (Cloudflare Realtime SFU) ----
@@ -1375,6 +1460,10 @@ export class GameRoom {
       conn.role = 'player'; conn.key = player.key;
       this.syncMapTeam(player);
       this.sendJoined(player);
+      // v123: joining while a game is running = joining that game
+      // (new record, bench record, or a record that left earlier).
+      // An existing participant reconnecting keeps its state.
+      if (this.joinMidGame(player)) this.broadcastState();
       this.broadcastState();
       this.notifyDroneState(ws, conn);
       return;
@@ -1472,7 +1561,7 @@ export class GameRoom {
       this.pregenerateEventVoices();
       this.healTokens.clear();
       this.clearAllHealGrace();
-      this.shooterMap.clear();
+      this.shooterMap.clear(); this.deviceIds.clear();
       this.phase = 'playing'; this.winner = null; this.draw = false;
       this.rules = { ...this.settings };
       this.gameRoles = this.roles.map(r => ({ ...r }));
@@ -1507,6 +1596,7 @@ export class GameRoom {
       // player1's shooter id (2) and enemy hits were suppressed as
       // self-shots by the receiver / friendly bitmap.
       const deviceIds = new Map(participants.map((p, i) => [p.key, i * 2 + 1]));
+      this.deviceIds = deviceIds; // v123: kept for mid-game joins
       // v66: shooter id includes the team bit (deviceId+1, +128 for
       // team B), matching the TX PLAYER encoding on the client.
       // Previously TX was encoded team=0, so team B shots looked like
@@ -1518,22 +1608,7 @@ export class GameRoom {
         if (c2.role !== 'player') continue;
         const me = this.players.get(c2.key);
         if (!me || !me.inGame) continue;
-        const role = this.roleOf(me, true);
-        const friendly = this.friendlyFire
-          ? [shooterIdOf(me)]
-          : participants
-              .filter(p => p.team === me.team)
-              .map(p => shooterIdOf(p));
-        this.send(ws2, {
-          type: 'start', gameMode: this.gameMode, playerId: me.playerId, deviceId: deviceIds.get(me.key),
-          team: me.team === 'B' ? 1 : 0, friendly, allShooters,
-          friendlyFire: this.friendlyFire,
-          attack: role.attack, power: Math.round(Math.log2(role.attack)), hp: this.rules.hp,
-          roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
-          selfHeal: !!role.selfHeal, drone: !!role.drone,
-          ...this.droneLimitInfo(me.team),
-          endsAt: this.endsAt, serverNow: Date.now(),
-        });
+        this.send(ws2, this.startMessage(me));
       }
       this.notifyBench();
       this.broadcastState();
@@ -1594,10 +1669,16 @@ export class GameRoom {
         const team = msg.team === 'B' ? 'B' : 'A';
         if (p.team !== team) {
           const oldTeam = p.team;
+          const oldShooter = this.shooterIdOf(p);
           p.team = team;
           p.playerId = this.allocId(team, p.key);
+          if (oldShooter != null) this.shooterMap.delete(oldShooter);
+          const newShooter = this.shooterIdOf(p);
+          if (newShooter != null && p.inGame)
+            this.shooterMap.set(newShooter, p.key);
           this.syncMapTeam(p, oldTeam);
           this.sendJoined(p);
+          this.sendFriendlyUpdates(null); // v123: bitmaps + team bit
         }
       } else if (msg.action === 'role') {
         this.droneDownFor(p, 'stop');
@@ -1649,8 +1730,10 @@ export class GameRoom {
         if (pws) { const c = this.clients.get(pws); if (c) { c.role = null; c.key = null; } }
         this.clearHealTokens(p.key);
         this.clearHealGrace(p);
+        this.dropParticipantIds(p);
         this.players.delete(p.key);
         this.dropMapTeam(p.key);
+        this.sendFriendlyUpdates(null);
       } else {
         return;
       }
@@ -1768,17 +1851,15 @@ export class GameRoom {
     // v35: player leaves the game voluntarily; record is removed,
     // device connection on the client stays as-is
     if (msg.type === 'leave') {
-      // v58: no leaving mid-game (prevents full-HP rejoin loophole);
-      // HQ removal remains the only exit while playing.
-      if (this.phase === 'playing' && me.inGame) { // v104: bench may leave
-        this.send(ws, { type: 'leaveRejected', reason: 'playing' });
-        return;
-      }
+      // v123: a participant may leave mid-game (simple rule).
+      // Rejoining later is a mid-game join at full HP, by design.
       this.droneDownFor(me, 'stop');
       this.clearHealTokens(me.key);
       this.clearHealGrace(me);
+      this.dropParticipantIds(me);
       this.players.delete(me.key);
       this.dropMapTeam(me.key);
+      this.sendFriendlyUpdates(null);
       conn.role = null; conn.key = null;
       this.broadcastState();
       // No checkWipe here: a player leaving (or a stale record being
@@ -1909,7 +1990,7 @@ export class GameRoom {
     this.casCooldownUntil = { A: 0, B: 0 };
     this.healTokens.clear();
     this.clearAllHealGrace();
-    this.shooterMap.clear();
+    this.shooterMap.clear(); this.deviceIds.clear();
     this.phase = 'lobby'; this.winner = null; this.draw = false;
     this.endsAt = null;
     clearTimeout(this.gameTimer);
