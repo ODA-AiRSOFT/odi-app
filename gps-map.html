@@ -410,7 +410,7 @@ function setStatus(html){$('status').innerHTML=html;}
 
 // ---------- GPS ----------
 // v109: on iOS/Bluefy the permission prompt may never appear when
-// watchPosition starts without a user gesture (e.g. TAC opens this
+// watchPosition starts without a user gesture (e.g. TAK opens this
 // page in a new tab), so neither callback fires and the status sat
 // on "GPS取得中…" forever. Fixes: quick coarse fix first, a watchdog
 // that surfaces the stuck state with guidance, tap-to-retry from a
@@ -573,7 +573,7 @@ $('b-follow').addEventListener('click',()=>{
   draw();});
 // v113: map design fixed to satellite (layer switch removed)
 $('b-back').addEventListener('click',()=>{
-  // v113: embedded in the participant screen's TAC tab -> ask the
+  // v113: embedded in the participant screen's TAK tab -> ask the
   // parent page to switch back to the 状態 tab (no navigation, BLE
   // stays connected). Standalone (HQ) keeps same-tab navigation.
   if(qs.get('embed')==='1'&&window.parent!==window)
