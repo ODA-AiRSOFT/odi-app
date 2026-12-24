@@ -1297,6 +1297,7 @@ export class GameRoom {
         }
         player.name = name;
         player.online = true;
+        player.ready = true; // v116: joining the waiting room IS ready (no separate ready button)
         for (const [ws2, c2] of this.clients) {
           if (ws2 !== ws && c2.role === 'player' && c2.key === player.key) c2.role = null;
         }
@@ -1313,7 +1314,7 @@ export class GameRoom {
         player = {
           key, playerId, name, team, roleId: roleId || this.roles[0].id,
           hp: this.settings.hp,
-          status: 'alive', online: true, bleRx: false, bleTx: false, ready: false, inGame: false,
+          status: 'alive', online: true, bleRx: false, bleTx: false, ready: true, inGame: false, // v116: join = ready
           parts: [0, 0, 0, 0], woundNext: 0,
         };
         this.players.set(key, player);
@@ -1395,18 +1396,19 @@ export class GameRoom {
       // the auto-reset) skipped the reset and let ready flags pressed
       // during the result screen carry into the next game.
       if (this.phase !== 'lobby') return;
-      // v103: only ready (and online) players take part. Everyone else
-      // stays in the waiting room as a bench player (inGame=false) and
-      // is excluded from device ids, hits, wipe counts and drones.
-      const participants = [...this.players.values()].filter(p => p.ready && p.online);
+      // v116: everyone who pressed ゲームに参加 and is online takes
+      // part (join = ready; the separate ready button is gone).
+      // Offline records and mid-game joiners stay bench (inGame=false)
+      // and are excluded from device ids, hits, wipe counts and drones.
+      const participants = [...this.players.values()].filter(p => p.online);
       if (!participants.length) {
-        this.send(ws, { type: 'startRejected', reason: 'no-ready' });
+        this.send(ws, { type: 'startRejected', reason: 'no-participants' });
         return;
       }
       clearTimeout(this.autoResetTimer); this.autoResetTimer = null; this.autoResetAt = null;
       for (const p of this.players.values()) {
         p.inGame = participants.includes(p);
-        p.ready = false;
+        p.ready = p.inGame; // v116: ready mirrors participation
       }
       this.stopAllDrones('start');
       this.droneUses = { A: 0, B: 0 };
@@ -1723,12 +1725,12 @@ export class GameRoom {
       return;
     }
 
-    // v101: ready flag for the waiting room (HQ headcount + who is
-    // still on a break). Accepted only before the game starts;
-    // cleared on start and reset so it never carries over.
+    // v116: the ready button is gone (join = ready). Older clients
+    // may still send this; joining already means ready, so it can
+    // never un-ready a joined player.
     if (msg.type === 'ready') {
-      if (this.phase !== 'lobby') return; // v104: not during ended either
-      me.ready = !!msg.ready;
+      if (this.phase !== 'lobby') return;
+      me.ready = true;
       this.broadcastState();
       return;
     }
@@ -1845,7 +1847,8 @@ export class GameRoom {
     this.endsAt = null;
     clearTimeout(this.gameTimer);
     for (const p of this.players.values()) {
-      p.hp = this.settings.hp; p.status = 'alive'; p.ready = false;
+      p.hp = this.settings.hp; p.status = 'alive';
+      p.ready = !!p.online; // v116: still joined = ready for next game
       p.inGame = false; this.resetParts(p);
     }
     this.broadcast({ type: 'reset' });
@@ -1936,10 +1939,8 @@ export class GameRoom {
         if (sub.connKey === conn.key) this.droneSubs.delete(tok);
       if (p) {
         p.online = false; p.bleRx = false; p.bleTx = false;
-        // v104: a disconnected record's ready flag must not survive:
-        // a stale tab/record that once pressed ready otherwise counts
-        // as a participant while the person in front of the screen
-        // looks unready. Reconnecting players press ready again.
+        // v116: a disconnected record is not a participant (start
+        // takes online players only). Rejoining restores ready.
         if (this.phase === 'lobby') p.ready = false;
         this.broadcastState();
       }
