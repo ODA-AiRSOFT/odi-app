@@ -16,21 +16,24 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family
 .btn svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .btn.on{background:var(--accent);color:#000;border-color:var(--accent)}
 .btn:active{transform:scale(.96)}
-/* v114 layout: CAS/マーク bottom-left, compass/mesh/follow right column,
+/* v124: floating UI sits 20px from every edge + safe-area (header
+   design rule; in embed mode the participant header is above this map).
+   v114 layout: CAS/マーク bottom-left, compass/mesh/follow right column,
    GPS status top-left, popups fixed to the right side. Both side
    margins reserve the larger safe-area inset (front-camera notch). */
-:root{--edge:max(12px,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
- --bedge:max(12px,env(safe-area-inset-bottom,0px))}
-#b-back{position:fixed;top:10px;left:var(--edge);z-index:5}
+:root{--edge:calc(20px + max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px)));
+ --bedge:calc(20px + env(safe-area-inset-bottom,0px));
+ --tedge:calc(20px + env(safe-area-inset-top,0px))}
+#b-back{position:fixed;top:var(--tedge);left:var(--edge);z-index:5}
 body.embed #b-back{display:none}
 #bottomleft{position:fixed;left:var(--edge);bottom:var(--bedge);display:flex;gap:10px;z-index:5}
-#rightcol{position:fixed;top:10px;right:var(--edge);display:flex;flex-direction:column;
+#rightcol{position:fixed;top:var(--tedge);right:var(--edge);display:flex;flex-direction:column;
  align-items:flex-end;gap:10px;z-index:5}
 body.pop-open #compass{visibility:hidden}
 #meshchip{height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);color:#fff;padding:0 14px;display:flex;gap:6px;align-items:center;font-size:15px;cursor:pointer}
 #meshchip svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8}
-#status{position:fixed;top:10px;left:var(--edge);z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;max-width:min(46vw,420px);overflow:hidden;text-overflow:ellipsis}
-body:not(.embed) #status{top:72px}
+#status{position:fixed;top:var(--tedge);left:var(--edge);z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;max-width:min(46vw,420px);overflow:hidden;text-overflow:ellipsis}
+body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 #status b{color:var(--accent)}
 #compass{width:76px;height:76px;border-radius:50%;border:1px solid var(--line);background:var(--panel);cursor:pointer;padding:0;color:#fff;flex:0 0 auto}
 #compass svg{width:100%;height:100%}
@@ -43,7 +46,7 @@ body:not(.embed) #status{top:72px}
 #attr a{color:#ddd}
 .pop{position:fixed;z-index:8;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none}
 .pop.show{display:block}
-#meshpop{top:158px;right:var(--edge);width:min(230px,calc(100vw - 24px))}
+#meshpop{top:calc(var(--tedge) + 148px);right:var(--edge);width:min(230px,calc(100vw - 24px))}
 #meshpop h3,#caspop h3{margin:0 0 8px;font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:999px;padding:7px 11px;font-size:14px;cursor:pointer}
@@ -51,12 +54,12 @@ body:not(.embed) #status{top:72px}
 .stepper{display:flex;align-items:center;gap:10px;margin-top:10px}
 .stepper button{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:20px}
 .stepper .num{font-size:24px;min-width:64px;text-align:center}
-#caspop{right:var(--edge);top:10px;width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 20px);overflow-y:auto}
+#caspop{right:var(--edge);top:var(--tedge);width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - var(--tedge) - var(--bedge));overflow-y:auto}
 #caspop .coord{font-size:20px;color:var(--accent);word-break:break-all}
 #caspop p{margin:6px 0;color:var(--mut);font-size:12px;line-height:1.5}
 .wide{width:100%;height:46px;border:none;border-radius:10px;background:var(--accent);color:#000;font-size:16px;font-weight:700;cursor:pointer;margin-top:8px}
 .ghost{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:#fff;font-size:14px;cursor:pointer;margin-top:6px}
-#selinfo{position:fixed;right:var(--edge);top:10px;z-index:7;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none;width:min(340px,calc(100vw - 24px))}
+#selinfo{position:fixed;right:var(--edge);top:var(--tedge);z-index:7;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none;width:min(340px,calc(100vw - 24px))}
 #selinfo h3{margin:0 0 6px;font-size:16px}
 #seltext{white-space:pre-line;line-height:1.6;font-size:14px}
 #seltext .coord{color:var(--accent);font-size:18px}
@@ -65,18 +68,18 @@ body:not(.embed) #status{top:72px}
 #seldel{border:1px solid var(--ng);background:transparent;color:#ff7a6e}
 #selclose{border:1px solid var(--line);background:transparent;color:#fff}
 #selinfo.show{display:block}
-#setup{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;padding:16px}
+#setup{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;padding:calc(20px + env(safe-area-inset-top,0px)) calc(20px + env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) calc(20px + env(safe-area-inset-left,0px))}
 #setup.show{display:flex}
 #setup .card{background:#111;border:1px solid var(--line);border-radius:16px;padding:18px;width:min(420px,94vw)}
 #setup h2{margin:0 0 4px;font-size:19px}
 #setup p{color:var(--mut);font-size:13px;line-height:1.6}
 #setup label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px}
 #setup input,#setup select{width:100%;height:46px;border-radius:10px;border:1px solid var(--line);background:#000;color:#fff;padding:0 12px;font-size:16px}
-#toast{position:fixed;top:56px;left:var(--edge);z-index:9;background:rgba(10,10,10,.92);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;display:none;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
-body:not(.embed) #toast{top:118px}
-#casmodal{position:fixed;right:var(--edge);top:10px;z-index:15;display:none;width:min(340px,calc(100vw - 24px))}
+#toast{position:fixed;top:calc(var(--tedge) + 46px);left:var(--edge);z-index:9;background:rgba(10,10,10,.92);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;display:none;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
+body:not(.embed) #toast{top:calc(var(--tedge) + 108px)}
+#casmodal{position:fixed;right:var(--edge);top:var(--tedge);z-index:15;display:none;width:min(340px,calc(100vw - 24px))}
 #casmodal.show{display:block}
-#casmodal .card{background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:left;display:flex;flex-direction:column;max-height:calc(100dvh - 20px);overflow-y:auto}
+#casmodal .card{background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:left;display:flex;flex-direction:column;max-height:calc(100dvh - var(--tedge) - var(--bedge));overflow-y:auto}
 #casmodal .ttl{font-size:17px;font-weight:700;order:1}
 #casmodal .cd{font-size:34px;color:var(--accent);line-height:1.15;order:3}
 #casmodal .stage{color:var(--mut);font-size:13px;margin:2px 0 8px;order:4}
@@ -84,15 +87,15 @@ body:not(.embed) #toast{top:118px}
 #casbar i{display:block;height:100%;background:var(--accent);width:0}
 #casmodal .coord{font-size:17px;color:var(--accent);margin-top:4px;word-break:break-all;order:2}
 #casmcancel{order:6}#casmclose{order:7}
-#gpsbtn{position:fixed;left:var(--edge);top:56px;z-index:9;display:none;background:var(--accent);color:#000;border:none;border-radius:999px;padding:12px 20px;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.6);max-width:calc(100vw - 24px)}
-body:not(.embed) #gpsbtn{top:118px}
+#gpsbtn{position:fixed;left:var(--edge);top:calc(var(--tedge) + 46px);z-index:9;display:none;background:var(--accent);color:#000;border:none;border-radius:999px;padding:12px 20px;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.6);max-width:calc(100vw - 24px)}
+body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
 #gpsbtn.show{display:block}
 .castypes{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}
 .castypes button{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:10px;padding:10px 6px;font-size:14px;cursor:pointer;text-align:left}
 .castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
 .castypes small{display:block;font-size:11px;opacity:.75;margin-top:2px}
 @media (orientation:portrait){#status{max-width:calc(100vw - 120px)}}
-@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn,#b-mark{height:44px}#casbtn{font-size:21px}#compass{width:60px;height:60px}#meshpop{top:124px}}
+@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn,#b-mark{height:44px}#casbtn{font-size:21px}#compass{width:60px;height:60px}#meshpop{top:calc(var(--tedge) + 114px)}}
 </style>
 </head>
 <body>
