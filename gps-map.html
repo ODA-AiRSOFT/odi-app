@@ -9,8 +9,16 @@
 <style>
 :root{--accent:#ffa500;--bg:#000;--panel:rgba(8,8,8,.82);--line:rgba(255,255,255,.28);--txt:#fff;--mut:#bbb;--a:#ffa500;--b:#37b6ff;--ok:#35d05a;--ng:#ff453a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:"Noto Sans JP",system-ui,sans-serif;overflow:hidden;touch-action:none}
-#map{position:fixed;inset:0;width:100%;height:100%;display:block;background:#111}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:"Noto Sans JP",system-ui,sans-serif;overflow-x:hidden;touch-action:none}
+/* v129: absolute + 140px taller than the layout viewport: a fixed canvas
+   clips at the WKWebView layout-viewport bottom (~85% landscape in
+   Bluetooth Browser) leaving a black band. H stays the center/UI
+   reference height; DH=H+140 is the painted height. In embed mode the
+   parent iframe is already 140px taller, so the canvas is just 100%
+   and bottom UI is offset up by the same 140px (--bedge). */
+#map{position:absolute;top:0;left:0;width:100%;height:calc(100% + 140px);display:block;background:#111}
+body.embed #map{height:100%}
+body.embed{--bedge:calc(160px + env(safe-area-inset-bottom,0px))}
 .num{font-family:"Bebas Neue","Arial Narrow",system-ui,sans-serif;letter-spacing:.04em}
 .btn{width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
 .btn svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -260,9 +268,10 @@ const marks=new Map();     // id -> mark (own team, HQ both)
 const casReqs=new Map();   // id -> cas request
 let myKey=null,myTeam=localStorage.getItem('odi-team')||'A',myName=localStorage.getItem('odi-name')||'';
 const cv=$('map'),ctx=cv.getContext('2d');
-let W=0,H=0,DPR=1;
-function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;
-  cv.width=W*DPR;cv.height=H*DPR;draw();}
+let W=0,H=0,DH=0,DPR=1;const MAP_EXT=140;
+function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;
+  H=innerHeight-(EMBED?MAP_EXT:0);DH=H+MAP_EXT;
+  cv.width=W*DPR;cv.height=DH*DPR;draw();}
 addEventListener('resize',resize);
 
 // ---------- projection (Web Mercator) ----------
@@ -299,7 +308,7 @@ function drawTiles(){
   const tz=clamp(Math.round(zoom),14,18),scale=Math.pow(2,zoom-tz),ts=256*scale;
   const c=worldPx(center.lat,center.lng,tz);
   const x0=Math.floor((c.x-W/2/scale)/256),x1=Math.floor((c.x+W/2/scale)/256);
-  const y0=Math.floor((c.y-H/2/scale)/256),y1=Math.floor((c.y+H/2/scale)/256);
+  const y0=Math.floor((c.y-H/2/scale)/256),y1=Math.floor((c.y+(DH-H/2)/scale)/256);
   const max=Math.pow(2,tz);
   for(let ty=y0;ty<=y1;ty++)for(let tx=x0;tx<=x1;tx++){
     if(ty<0||ty>=max)continue;
@@ -322,10 +331,10 @@ function drawMesh(){
     const x=W/2+(e-u.easting)/mpp;
     const major=Math.round(e/meshM)%10===0;
     ctx.lineWidth=major?1.5:0.75;ctx.strokeStyle=major?'rgba(255,165,0,.8)':'rgba(255,255,255,.22)';
-    ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,DH);ctx.stroke();
     if(major){ctx.fillStyle='rgba(255,200,120,.95)';ctx.fillText(String(Math.round(e%100000)).padStart(5,'0'),x+2,64);}
   }
-  const nStart=Math.floor((u.northing-halfH)/meshM)*meshM;
+  const nStart=Math.floor((u.northing-(DH-H/2)*mpp)/meshM)*meshM;
   for(let n=nStart;n<u.northing+halfH;n+=meshM){
     const y=H/2-(n-u.northing)/mpp;
     const major=Math.round(n/meshM)%10===0;
@@ -343,7 +352,7 @@ function label(x,y,text,color){
   ctx.fillStyle=color||'#fff';ctx.fillText(text,x,y-16);
 }
 function drawPerson(p,isMe){
-  const s=toScreen(p.lat,p.lng);if(s.x<-60||s.x>W+60||s.y<-60||s.y>H+60)return;
+  const s=toScreen(p.lat,p.lng);if(s.x<-60||s.x>W+60||s.y<-60||s.y>DH+60)return;
   const mpp=metersPerPx(p.lat),stale=Date.now()-(p.ts||0)>20000;
   ctx.save();if(stale)ctx.globalAlpha=.45;
   if(p.acc){ctx.beginPath();ctx.arc(s.x,s.y,Math.max(4,p.acc/mpp),0,7);
@@ -360,7 +369,7 @@ function drawPerson(p,isMe){
   label(s.x,s.y,(isMe?'自分 ':'' )+(p.name||'')+(stale?'（古い）':''),teamColor(p.team));
 }
 function drawMark(m){
-  const s=toScreen(m.lat,m.lng);if(s.x<-60||s.x>W+60||s.y<-60||s.y>H+60)return;
+  const s=toScreen(m.lat,m.lng);if(s.x<-60||s.x>W+60||s.y<-60||s.y>DH+60)return;
   const sel=selected&&selected.kind==='mark'&&selected.id===m.id;
   ctx.save();ctx.translate(s.x,s.y);
   ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-8,-20);ctx.lineTo(8,-20);ctx.closePath();
@@ -388,7 +397,7 @@ function draw(){
     for(const [k,mk] of marks)if(mk.team&&mk.team!==myTeam)marks.delete(k);
   }
   ctx.setTransform(DPR,0,0,DPR,0,0);
-  ctx.fillStyle='#111';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#111';ctx.fillRect(0,0,W,DH);
   drawTiles();drawMesh();
   if(casActive&&casActive.lat!=null)drawCas(casActive);
   for(const m of marks.values())drawMark(m);
