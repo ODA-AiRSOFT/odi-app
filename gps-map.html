@@ -52,9 +52,16 @@ body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 #scalebar{height:5px;border-left:2px solid #fff;border-right:2px solid #fff;border-bottom:2px solid #fff;margin-top:2px}
 #attr{position:fixed;right:var(--edge);bottom:var(--bedge);z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
 #attr a{color:#ddd}
-.pop{position:fixed;z-index:8;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none}
+/* common part: right-side popup (.pop) for mesh / CAS / mark /
+   CAS stepper. Absolute, not fixed: fixed layers clip at the
+   WKWebView layout-viewport bottom (~85% landscape, Bluetooth
+   Browser), which cut the mesh popup's close button off-screen
+   (v129 report). Normal-flow absolute paints under the browser
+   bar like the map canvas. max-height + scroll keep the whole
+   popup, close button included, inside the display area. */
+.pop{position:absolute;right:var(--edge);z-index:8;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none;max-height:calc(100% - var(--tedge) - var(--bedge));overflow-y:auto}
 .pop.show{display:block}
-#meshpop{top:calc(var(--tedge) + 148px);right:var(--edge);width:min(230px,calc(100vw - 24px))}
+#meshpop{top:calc(var(--tedge) + 148px);width:min(230px,calc(100vw - 24px))}
 #meshpop h3,#caspop h3{margin:0 0 8px;font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:999px;padding:7px 11px;font-size:14px;cursor:pointer}
@@ -62,12 +69,12 @@ body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 .stepper{display:flex;align-items:center;gap:10px;margin-top:10px}
 .stepper button{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:20px}
 .stepper .num{font-size:24px;min-width:64px;text-align:center}
-#caspop{right:var(--edge);top:var(--tedge);width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - var(--tedge) - var(--bedge));overflow-y:auto}
+#caspop{top:var(--tedge);width:min(340px,calc(100vw - 24px))}
 #caspop .coord{font-size:20px;color:var(--accent);word-break:break-all}
 #caspop p{margin:6px 0;color:var(--mut);font-size:12px;line-height:1.5}
 .wide{width:100%;height:46px;border:none;border-radius:10px;background:var(--accent);color:#000;font-size:16px;font-weight:700;cursor:pointer;margin-top:8px}
 .ghost{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:#fff;font-size:14px;cursor:pointer;margin-top:6px}
-#selinfo{position:fixed;right:var(--edge);top:var(--tedge);z-index:7;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none;width:min(340px,calc(100vw - 24px))}
+#selinfo{top:var(--tedge);z-index:7;width:min(340px,calc(100vw - 24px))}
 #selinfo h3{margin:0 0 6px;font-size:16px}
 #seltext{white-space:pre-line;line-height:1.6;font-size:14px}
 #seltext .coord{color:var(--accent);font-size:18px}
@@ -75,7 +82,6 @@ body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 .selbtns button{flex:1;height:42px;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer}
 #seldel{border:1px solid var(--ng);background:transparent;color:#ff7a6e}
 #selclose{border:1px solid var(--line);background:transparent;color:#fff}
-#selinfo.show{display:block}
 #setup{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;padding:calc(20px + env(safe-area-inset-top,0px)) calc(20px + env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) calc(20px + env(safe-area-inset-left,0px))}
 #setup.show{display:flex}
 #setup .card{background:#111;border:1px solid var(--line);border-radius:16px;padding:18px;width:min(420px,94vw)}
@@ -85,9 +91,8 @@ body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 #setup input,#setup select{width:100%;height:46px;border-radius:10px;border:1px solid var(--line);background:#000;color:#fff;padding:0 12px;font-size:16px}
 #toast{position:fixed;top:calc(var(--tedge) + 46px);left:var(--edge);z-index:9;background:rgba(10,10,10,.92);border:1px solid var(--accent);color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;display:none;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
 body:not(.embed) #toast{top:calc(var(--tedge) + 108px)}
-#casmodal{position:fixed;right:var(--edge);top:var(--tedge);z-index:15;display:none;width:min(340px,calc(100vw - 24px))}
-#casmodal.show{display:block}
-#casmodal .card{background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:left;display:flex;flex-direction:column;max-height:calc(100dvh - var(--tedge) - var(--bedge));overflow-y:auto}
+#casmodal{top:var(--tedge);z-index:15;width:min(340px,calc(100vw - 24px))}
+#casmodal .card{text-align:left;display:flex;flex-direction:column}
 #casmodal .ttl{font-size:17px;font-weight:700;order:1}
 #casmodal .cd{font-size:34px;color:var(--accent);line-height:1.15;order:3}
 #casmodal .stage{color:var(--mut);font-size:13px;margin:2px 0 8px;order:4}
@@ -103,7 +108,14 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
 .castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
 .castypes small{display:block;font-size:11px;opacity:.75;margin-top:2px}
 @media (orientation:portrait){#status{max-width:calc(100vw - 120px)}}
-@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn,#b-mark{height:44px}#casbtn{font-size:21px}#compass{width:60px;height:60px}#meshpop{top:calc(var(--tedge) + 114px)}}
+@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn,#b-mark{height:44px}#casbtn{font-size:21px}#compass{width:60px;height:60px}
+#meshpop{top:calc(var(--tedge) + 114px);padding:10px}
+#meshpop h3{margin:0 0 6px;font-size:13px}
+#meshpop .chip{padding:5px 9px;font-size:13px}
+#meshpop .stepper{margin-top:6px}
+#meshpop .stepper button{width:34px;height:34px;font-size:18px}
+#meshpop .stepper .num{font-size:20px;min-width:52px}
+#meshpop .ghost{height:34px;margin-top:4px}}
 </style>
 </head>
 <body>
@@ -176,7 +188,7 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
   </div>
 </div>
 
-<div id="casmodal"><div class="card">
+<div class="pop" id="casmodal"><div class="card">
   <div class="ttl" id="casmtitle">CAS</div>
   <div class="cd num" id="casmcd">--</div>
   <div class="stage" id="casmstage">出撃</div>
@@ -187,7 +199,7 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
 </div></div>
 
 <button id="gpsbtn">位置情報を許可してGPS開始</button>
-<div id="selinfo"><h3 id="seltitle">マーク</h3><div id="seltext"></div>
+<div class="pop" id="selinfo"><h3 id="seltitle">マーク</h3><div id="seltext"></div>
   <div class="selbtns"><button id="seldel">削除</button>
   <button id="selclose">閉じる</button></div>
 </div>
@@ -267,6 +279,22 @@ const allies=new Map();    // key -> pos (server-filtered: own team, HQ both)
 const marks=new Map();     // id -> mark (own team, HQ both)
 const casReqs=new Map();   // id -> cas request
 let myKey=null,myTeam=localStorage.getItem('odi-team')||'A',myName=localStorage.getItem('odi-name')||'';
+// Team display names: same cache index.html/hq.html maintain
+// (odi-team-names), so TAK shows ALPHA etc., never raw A/B.
+let teamNames={A:'A',B:'B'};
+try{const c=JSON.parse(localStorage.getItem('odi-team-names')||'null');
+ if(c&&c.A&&c.B)teamNames={A:String(c.A),B:String(c.B)};}catch(e){}
+const teamName=t=>teamNames[t]||t;
+const teamLabel=t=>teamName(t)===t?t+'チーム':teamName(t);
+const esc=s=>String(s==null?'':s).replace(/[<>&"]/g,ch=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[ch]));
+function applyTeamNames(tn){
+ if(!tn)return;
+ teamNames={A:String(tn.A||'A'),B:String(tn.B||'B')};
+ try{localStorage.setItem('odi-team-names',JSON.stringify(teamNames));}catch(e){}
+ const sel=$('s-team');
+ if(sel)[...sel.options].forEach(o=>{o.textContent=teamLabel(o.value);});
+ if(me)setStatus('<b>'+esc(HQ?'本部':teamLabel(myTeam))+'</b> '+esc(myName||'')+'　精度 ±'+Math.round(me.acc||0)+'m');
+}
 const cv=$('map'),ctx=cv.getContext('2d');
 let W=0,H=0,DH=0,DPR=1;const MAP_EXT=140;
 function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;
@@ -484,7 +512,7 @@ function onParentPos(p){
   me={lat:p.lat,lng:p.lng,acc:p.acc,heading:p.heading,speed:null,ts:p.ts};
   if(firstFix){firstFix=false;center={lat:me.lat,lng:me.lng};}
   if(follow)center={lat:me.lat,lng:me.lng};
-  setStatus('<b>'+myTeam+'チーム</b> '+(myName||'')+'　精度 ±'+Math.round(p.acc||0)+'m');
+  setStatus('<b>'+esc(teamLabel(myTeam))+'</b> '+esc(myName||'')+'　精度 ±'+Math.round(p.acc||0)+'m');
   draw();
 }
 addEventListener('message',ev=>{
@@ -514,7 +542,7 @@ function onGpsPos(pos){
   me={lat:c.latitude,lng:c.longitude,acc:c.accuracy,heading:c.heading,speed:c.speed,ts:pos.timestamp};
   if(firstFix){firstFix=false;center={lat:me.lat,lng:me.lng};}
   if(follow)center={lat:me.lat,lng:me.lng};
-  setStatus('<b>'+(HQ?'本部':myTeam+'チーム')+'</b> '+(myName||'')+'　精度 ±'+Math.round(c.accuracy)+'m');
+  setStatus('<b>'+esc(HQ?'本部':teamLabel(myTeam))+'</b> '+esc(myName||'')+'　精度 ±'+Math.round(c.accuracy)+'m');
   maybeSendPos();draw();
 }
 function onGpsErr(err){
@@ -701,7 +729,7 @@ function renderCasTypes(){
   const tc=$('casteam');
   if(HQ){tc.style.display='flex';tc.innerHTML='';
     for(const t of['A','B']){const b=document.createElement('button');
-      b.className='chip'+(t===casTeamSel?' on':'');b.textContent=t+'チームとして爆撃';
+      b.className='chip'+(t===casTeamSel?' on':'');b.textContent=teamLabel(t)+'として爆撃';
       b.addEventListener('click',()=>{casTeamSel=t;renderCasTypes();});
       tc.appendChild(b);}
   }else tc.style.display='none';
@@ -822,6 +850,7 @@ function connect(){
   ws.onerror=()=>{};
   ws.onmessage=ev=>{
     let m;try{m=JSON.parse(ev.data);}catch(e){return;}
+    if(m.teamNames)applyTeamNames(m.teamNames);
     if(m.type==='mapJoined'){joinedMap=true;myKey=m.key;
       if(m.team)myTeam=m.team;if(m.name)myName=m.name;
       allies.clear();marks.clear();casReqs.clear();
@@ -854,6 +883,7 @@ function connect(){
 function showSetup(msg){
   if(msg)$('setupmsg').textContent=msg;
   $('s-name').value=myName;$('s-team').value=myTeam;
+  [...$('s-team').options].forEach(o=>{o.textContent=teamLabel(o.value);});
   $('s-passlab').textContent=HQ?'本部パスワード':'参加者パスワード（設定されている場合）';
   $('s-pass').value=HQ?(localStorage.getItem('odi-hq-pass')||'')
     :(localStorage.getItem('odi-player-pass')||'');
