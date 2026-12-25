@@ -108,14 +108,40 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
 .castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
 .castypes small{display:block;font-size:11px;opacity:.75;margin-top:2px}
 @media (orientation:portrait){#status{max-width:calc(100vw - 120px)}}
-@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn,#b-mark{height:44px}#casbtn{font-size:21px}#compass{width:60px;height:60px}
-#meshpop{top:calc(var(--tedge) + 114px);padding:10px}
-#meshpop h3{margin:0 0 6px;font-size:13px}
+@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn,#b-mark{height:44px}#casbtn{font-size:21px}#compass{width:60px;height:60px}}
+/* Low-height popup compaction. The breakpoint is 560px, not 430px:
+   in embed mode the iframe is 140px taller than the visible map
+   (~485px iframe / ~345px visible in landscape), so a 430px query
+   never matched there and the CAS popup overflowed its max-height,
+   clipping the request button (v130 report). Every .pop must fit
+   the visible area with no scrolling: content height stays under
+   the embed max-height (485 - 20 top - 160 bottom = 305px). */
+@media (max-height:560px){
+.pop{padding:9px}
+#meshpop{top:calc(var(--tedge) + 114px)}
+#meshpop h3,#caspop h3{margin:0 0 3px;font-size:13px;line-height:1.2}
 #meshpop .chip{padding:5px 9px;font-size:13px}
 #meshpop .stepper{margin-top:6px}
 #meshpop .stepper button{width:34px;height:34px;font-size:18px}
 #meshpop .stepper .num{font-size:20px;min-width:52px}
-#meshpop .ghost{height:34px;margin-top:4px}}
+#caspop .coord{font-size:15px;line-height:1.15}
+#caspop p{margin:4px 0;font-size:11px;line-height:1.4}
+.castypes{gap:5px;margin:5px 0}
+.castypes button{padding:6px;font-size:13px;line-height:1.2}
+.castypes small{font-size:10px;line-height:1.25;margin-top:1px}
+#casteam{gap:6px}
+#casteam .chip{padding:4px 9px;font-size:12px}
+.pop .wide{height:38px;margin-top:5px;font-size:15px}
+.pop .ghost{height:32px;margin-top:4px;font-size:13px}
+#selinfo h3{margin:0 0 4px;font-size:14px}
+#seltext{line-height:1.45;font-size:13px}
+#seltext .coord{font-size:16px}
+.selbtns{margin-top:8px}
+.selbtns button{height:38px;font-size:14px}
+#casmodal .ttl{font-size:15px}
+#casmodal .cd{font-size:28px}
+#casmodal .stage{font-size:12px;margin:1px 0 6px}
+#casmodal .coord{font-size:15px;margin-top:2px}}
 </style>
 </head>
 <body>
