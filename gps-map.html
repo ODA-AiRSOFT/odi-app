@@ -118,7 +118,7 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
 </defs></svg>
 
 <button class="btn" id="b-back" title="状態画面へ戻る" aria-label="状態画面へ戻る"><svg><use href="#i-back"/></svg></button>
-<div id="status">GPS取得中…</div>
+<div id="status">GPS未開始</div>
 <div id="rightcol">
 <button id="compass" title="コンパス（タップで方位センサー許可）" aria-label="コンパス">
   <svg viewBox="0 0 100 100"><g id="dial">
@@ -428,7 +428,7 @@ function setStatus(html){$('status').innerHTML=html;}
 // that surfaces the stuck state with guidance, tap-to-retry from a
 // real gesture, detailed error text, low-accuracy fallback.
 let firstFix=true,lastSent=0,lastSentPos=null;
-let gpsWatchId=null,gpsTimer=null,gpsGot=false,gpsSeq=0;
+let gpsWatchId=null,gpsTimer=null,gpsGot=false,gpsSeq=0,gpsParentNotified=false;
 // v110: Bluefy (WKWebView) never delivered a fix while Safari did.
 // Page-side suspects removed: v109 fired getCurrentPosition AND
 // watchPosition in parallel (two pending permission requests can
@@ -440,8 +440,26 @@ let gpsWatchId=null,gpsTimer=null,gpsGot=false,gpsSeq=0;
 // the retry starts from a real user gesture, with iOS Settings
 // guidance. The page cannot grant app-level permission itself.
 function gpsBtn(show){$('gpsbtn').classList.toggle('show',!!show);}
+// No auto geolocation request on load unless permission was
+// already granted on this browser (odi-gps-enabled, set by the
+// ゲームに参加 press or a previous fix here): a gesture-less first
+// request can be denied/fixed before the user ever sees a prompt,
+// e.g. in Bluetooth Browser's TAK iframe. Otherwise wait for the
+// button press, which stays as the retry path after a denial.
+function gpsPending(){
+  let granted=false;
+  try{granted=localStorage.getItem('odi-gps-enabled')==='1';}catch(e){}
+  if(granted){startGps();return;}
+  setStatus('GPS未開始：下のボタンで開始');gpsBtn(true);}
 function onGpsPos(pos){
   gpsGot=true;clearTimeout(gpsTimer);gpsBtn(false);
+  try{localStorage.setItem('odi-gps-enabled','1');}catch(e){}
+  // Tell the parent page (TAK embed) only after a fix arrives:
+  // permission is granted by then, so its background watch starts
+  // without a second pending prompt (parallel requests can
+  // deadlock the WKWebView prompt; see v110 note above).
+  if(!gpsParentNotified&&window.parent!==window){gpsParentNotified=true;
+    try{window.parent.postMessage({type:'odi-gps-started'},location.origin);}catch(e){}}
   const c=pos.coords;
   me={lat:c.latitude,lng:c.longitude,acc:c.accuracy,heading:c.heading,speed:c.speed,ts:pos.timestamp};
   if(firstFix){firstFix=false;center={lat:me.lat,lng:me.lng};}
@@ -454,6 +472,7 @@ function onGpsErr(err){
   const names={1:'位置情報が許可されていません（iPhone設定＞プライバシーとセキュリティ＞位置情報サービスで、このブラウザAppを「このAppの使用中」＋正確な位置情報オン）',
     2:'位置を取得できません（電波の良い場所で再試行）',3:'位置取得が時間切れです'};
   setStatus((names[err.code]||'位置情報エラー'));
+  if(err.code===1){try{localStorage.removeItem('odi-gps-enabled');}catch(e){}}
   if(!me)gpsBtn(true);
 }
 function startWatch(seq){
@@ -787,7 +806,7 @@ $('s-go').addEventListener('click',()=>{
     if($('s-pass').value)localStorage.setItem('odi-player-pass',$('s-pass').value);}
   else if($('s-pass').value)localStorage.setItem('odi-hq-pass',$('s-pass').value);
   $('setup').classList.remove('show');
-  connect();startGps();
+  connect();gpsPending();
 });
 // ---------- init ----------
 document.body.classList.toggle('hq',HQ);
@@ -804,7 +823,7 @@ resize();
 try{navigator.wakeLock&&navigator.wakeLock.request('screen');}catch(e){}
 if(HQ&&!localStorage.getItem('odi-hq-pass')){showSetup('本部として両チームの位置を見ます。本部パスワードを入力してください。');}
 else if(!HQ&&!myName){showSetup();}
-else{connect();startGps();}
+else{connect();gpsPending();}
 </script>
 </body>
 </html>
