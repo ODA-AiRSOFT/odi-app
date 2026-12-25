@@ -244,6 +244,7 @@ function bearing(a,b,c,d){const p=Math.PI/180;const y=Math.sin((d-b)*p)*Math.cos
 // ---------- state ----------
 const qs=new URLSearchParams(location.search);
 const HQ=qs.get('hq')==='1';
+const EMBED=qs.get('embed')==='1'&&window.parent!==window;
 let center={lat:35.681236,lng:139.767125}, zoom=17, follow=true, layer='photo';
 let me=null;               // {lat,lng,acc,heading,speed,ts}
 let compassHdg=null;
@@ -446,11 +447,51 @@ function gpsBtn(show){$('gpsbtn').classList.toggle('show',!!show);}
 // request can be denied/fixed before the user ever sees a prompt,
 // e.g. in Bluetooth Browser's TAK iframe. Otherwise wait for the
 // button press, which stays as the retry path after a denial.
+function armEmbedGpsTimer(){
+  clearTimeout(gpsTimer);
+  gpsTimer=setTimeout(()=>{
+    if(EMBED&&!me){
+      setStatus('GPS未取得：下のボタンで再試行（許可が出ない場合はiPhone設定＞位置情報サービスでこのAppを確認）');
+      gpsBtn(true);
+    }
+  },12000);
+}
 function gpsPending(){
   let granted=false;
   try{granted=localStorage.getItem('odi-gps-enabled')==='1';}catch(e){}
+  if(EMBED){
+    // Parent page is the only geolocation requester in TAK embed
+    // mode. Ask it for its cached fix; never call geolocation here.
+    if(granted){setStatus('GPS取得中…');gpsBtn(false);armEmbedGpsTimer();}
+    else{setStatus('GPS未開始：下のボタンで開始');gpsBtn(true);}
+    try{window.parent.postMessage({type:'odi-tak-ready'},location.origin);}catch(e){}
+    return;
+  }
   if(granted){startGps();return;}
   setStatus('GPS未開始：下のボタンで開始');gpsBtn(true);}
+function onParentPos(p){
+  if(!p||!isFinite(p.lat)||!isFinite(p.lng))return;
+  gpsGot=true;clearTimeout(gpsTimer);gpsBtn(false);
+  me={lat:p.lat,lng:p.lng,acc:p.acc,heading:p.heading,speed:null,ts:p.ts};
+  if(firstFix){firstFix=false;center={lat:me.lat,lng:me.lng};}
+  if(follow)center={lat:me.lat,lng:me.lng};
+  setStatus('<b>'+myTeam+'チーム</b> '+(myName||'')+'　精度 ±'+Math.round(p.acc||0)+'m');
+  draw();
+}
+addEventListener('message',ev=>{
+  if(!EMBED||ev.origin!==location.origin||!ev.data)return;
+  if(ev.data.type==='odi-parent-pos')onParentPos(ev.data.pos);
+  else if(ev.data.type==='odi-parent-gps'){
+    if(ev.data.state==='denied'){
+      clearTimeout(gpsTimer);
+      setStatus('位置情報が許可されていません（iPhone設定＞プライバシーとセキュリティ＞位置情報サービスで、このブラウザAppを「このAppの使用中」＋正確な位置情報オン）');
+      if(!me)gpsBtn(true);
+    }else if(ev.data.state==='requesting'&&!me){
+      setStatus('GPS取得中…（許可ダイアログが出たら許可）');
+      gpsBtn(false);armEmbedGpsTimer();
+    }
+  }
+});
 function onGpsPos(pos){
   gpsGot=true;clearTimeout(gpsTimer);gpsBtn(false);
   try{localStorage.setItem('odi-gps-enabled','1');}catch(e){}
@@ -481,6 +522,15 @@ function startWatch(seq){
     {enableHighAccuracy:true,timeout:20000,maximumAge:1000});
 }
 function startGps(){
+  if(EMBED){
+    // Retry button / status / follow in TAK: ask the parent page
+    // to enable GPS. This iframe must not request geolocation.
+    gpsBtn(false);
+    setStatus('GPS取得中…（許可ダイアログが出たら許可）');
+    armEmbedGpsTimer();
+    try{window.parent.postMessage({type:'odi-gps-request'},location.origin);}catch(e){}
+    return;
+  }
   if(!navigator.geolocation){setStatus('この端末は位置情報を取得できません');return;}
   const seq=++gpsSeq;
   if(gpsWatchId!==null){try{navigator.geolocation.clearWatch(gpsWatchId);}catch(e){}gpsWatchId=null;}
@@ -507,6 +557,7 @@ function startGps(){
 $('status').addEventListener('click',()=>{if(!me)startGps();});
 $('gpsbtn').addEventListener('click',()=>startGps());
 function maybeSendPos(){
+  if(EMBED)return; // parent page reports the same fix
   if(!me||!ws||ws.readyState!==1||!joinedMap)return;
   const now=Date.now();
   const moved=lastSentPos?haversine(lastSentPos.lat,lastSentPos.lng,me.lat,me.lng):999;
