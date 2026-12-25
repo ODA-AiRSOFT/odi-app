@@ -34,23 +34,34 @@ body.embed{--bedge:calc(160px + env(safe-area-inset-bottom,0px))}
  --tedge:calc(20px + env(safe-area-inset-top,0px))}
 #b-back{position:fixed;top:var(--tedge);left:var(--edge);z-index:5}
 body.embed #b-back{display:none}
-#bottomleft{position:fixed;left:var(--edge);bottom:var(--bedge);display:flex;gap:10px;z-index:5}
-#rightcol{position:fixed;top:var(--tedge);right:var(--edge);display:flex;flex-direction:column;
- align-items:flex-end;gap:10px;z-index:5}
-body.pop-open #compass{visibility:hidden}
-#meshchip{height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);color:#fff;padding:0 14px;display:flex;gap:6px;align-items:center;font-size:15px;cursor:pointer}
-#meshchip svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8}
+/* Right rail, pattern C (Fluent 2): 4px ramp (4/8px gaps), 8px
+   radius, 44px rows. Compass stands alone above the panel at
+   ~80px (2x the 40px dial in the pattern mock), centered on the
+   144px panel below it; no degree readout. Mesh / follow / CAS /
+   mark are left-aligned rows in one panel; CAS is the only
+   orange-filled action. */
+#rightcol{position:fixed;top:var(--tedge);right:var(--edge);width:144px;display:flex;flex-direction:column;
+ align-items:center;gap:8px;z-index:5}
+body.pop-open #rightcol{visibility:hidden}
+#railpanel{width:144px;background:var(--panel);border:1px solid var(--line);border-radius:8px;
+ padding:8px;display:flex;flex-direction:column;gap:4px}
+#railpanel>*{width:100%;height:44px;border-radius:8px;display:flex;align-items:center;gap:8px;
+ padding:0 12px;font-size:15px;font-weight:700;color:#fff;background:transparent;border:none;cursor:pointer;text-align:left;white-space:nowrap}
+#railpanel svg{width:22px;height:22px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#railpanel .raildiv{height:1px;padding:0;background:var(--line);margin:4px 0;cursor:default}
+#meshval{margin-left:auto;color:var(--mut);font-weight:400;font-size:13px}
 #status{position:fixed;top:var(--tedge);left:var(--edge);z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;max-width:min(46vw,420px);overflow:hidden;text-overflow:ellipsis}
 body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 #status b{color:var(--accent)}
-#compass{width:76px;height:76px;border-radius:50%;border:1px solid var(--line);background:var(--panel);cursor:pointer;padding:0;color:#fff;flex:0 0 auto}
+#compass{width:80px;height:80px;border-radius:50%;border:1px solid var(--line);background:var(--panel);cursor:pointer;padding:0;color:#fff;flex:0 0 auto}
 #compass svg{width:100%;height:100%}
-#casbtn{width:auto;height:52px;border-radius:26px;padding:0 24px;background:var(--accent);color:#000;border-color:var(--accent);font-family:"Bebas Neue","Arial Narrow",system-ui,sans-serif;font-size:24px;font-weight:700;letter-spacing:.08em}
-#b-mark{width:auto;height:52px;border-radius:26px;padding:0 24px;background:var(--accent);color:#000;border-color:var(--accent);font-size:16px;font-weight:700}
-#b-mark.on{background:#fff;border-color:#fff;color:#000}
-#scale{position:fixed;right:var(--edge);bottom:calc(var(--bedge) + 22px);z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000;text-align:right}
+#railpanel #casbtn{background:var(--accent);color:#000;letter-spacing:.04em}
+#railpanel #casbtn svg{fill:currentColor;stroke:none}
+#railpanel #b-follow.on{background:rgba(255,165,0,.16);color:var(--accent)}
+#railpanel #b-mark.on{background:#fff;color:#000}
+#scale{position:fixed;left:var(--edge);bottom:calc(var(--bedge) + 22px);z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000;text-align:left}
 #scalebar{height:5px;border-left:2px solid #fff;border-right:2px solid #fff;border-bottom:2px solid #fff;margin-top:2px}
-#attr{position:fixed;right:var(--edge);bottom:var(--bedge);z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
+#attr{position:fixed;left:var(--edge);bottom:var(--bedge);z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
 #attr a{color:#ddd}
 /* common part: right-side popup (.pop) for mesh / CAS / mark /
    CAS stepper. Absolute, not fixed: fixed layers clip at the
@@ -61,7 +72,7 @@ body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
    popup, close button included, inside the display area. */
 .pop{position:absolute;right:var(--edge);z-index:8;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none;max-height:calc(100% - var(--tedge) - var(--bedge));overflow-y:auto}
 .pop.show{display:block}
-#meshpop{top:calc(var(--tedge) + 148px);width:min(230px,calc(100vw - 24px))}
+#meshpop{top:var(--tedge);width:min(230px,calc(100vw - 24px))}
 #meshpop h3,#caspop h3{margin:0 0 8px;font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:999px;padding:7px 11px;font-size:14px;cursor:pointer}
@@ -108,7 +119,7 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
 .castypes button.on{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}
 .castypes small{display:block;font-size:11px;opacity:.75;margin-top:2px}
 @media (orientation:portrait){#status{max-width:calc(100vw - 120px)}}
-@media (max-height:430px){.btn{width:44px;height:44px}#meshchip{height:44px}#casbtn,#b-mark{height:44px}#casbtn{font-size:21px}#compass{width:60px;height:60px}}
+@media (max-height:430px){.btn{width:44px;height:44px}}
 /* Low-height popup compaction. The breakpoint is 560px, not 430px:
    in embed mode the iframe is 140px taller than the visible map
    (~485px iframe / ~345px visible in landscape), so a 430px query
@@ -118,7 +129,7 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
    the embed max-height (485 - 20 top - 160 bottom = 305px). */
 @media (max-height:560px){
 .pop{padding:9px}
-#meshpop{top:calc(var(--tedge) + 114px)}
+#meshpop{top:var(--tedge)}
 #meshpop h3,#caspop h3{margin:0 0 3px;font-size:13px;line-height:1.2}
 #meshpop .chip{padding:5px 9px;font-size:13px}
 #meshpop .stepper{margin-top:6px}
@@ -178,14 +189,15 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
     <text x="81" y="57" text-anchor="middle" font-size="18" fill="#fff" font-weight="800">E</text>
     <text x="50" y="90" text-anchor="middle" font-size="18" fill="#fff" font-weight="800">S</text>
     <text x="19" y="57" text-anchor="middle" font-size="18" fill="#fff" font-weight="800">W</text>
-  </g><path d="M50 30 L55 50 L50 45 L45 50 Z" fill="#ffa500"/><text id="hdgtxt" x="50" y="63" text-anchor="middle" font-size="13" fill="#fff">---°</text></svg>
+  </g><path d="M50 30 L55 50 L50 45 L45 50 Z" fill="#ffa500"/></svg>
 </button>
-  <button id="meshchip" title="メッシュ間隔" aria-label="メッシュ間隔"><svg><use href="#i-grid"/></svg><span class="num" id="meshval">10m</span></button>
-  <button class="btn on" id="b-follow" title="現在地へ／追従" aria-label="現在地へ／追従"><svg><use href="#i-myloc"/></svg></button>
-</div>
-<div id="bottomleft">
-  <button class="btn" id="casbtn" title="CAS要請" aria-label="CAS要請">CAS</button>
-  <button class="btn" id="b-mark" title="マーキング" aria-label="マーキング">マーク</button>
+  <div id="railpanel">
+  <button id="meshchip" title="メッシュ間隔" aria-label="メッシュ間隔"><svg><use href="#i-grid"/></svg>メッシュ<span class="num" id="meshval">10m</span></button>
+  <button class="on" id="b-follow" title="現在地へ／追従" aria-label="現在地へ／追従"><svg><use href="#i-myloc"/></svg>現在地</button>
+  <div class="raildiv" aria-hidden="true"></div>
+  <button id="casbtn" title="CAS要請" aria-label="CAS要請"><svg><use href="#i-cas"/></svg>CAS</button>
+  <button id="b-mark" title="マーキング" aria-label="マーキング"><svg><use href="#i-pinadd"/></svg>マーク</button>
+  </div>
 </div>
 <div id="scale"><span id="scalelab">50 m</span><div id="scalebar"></div></div>
 <div id="attr">出典：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a></div>
@@ -479,7 +491,6 @@ function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block'
 function fmtHdg(h){return h==null||!isFinite(h)?'---°':String(Math.round((h%360+360)%360)).padStart(3,'0')+'°';}
 function updateBottom(){ // v114: bottom bar abolished; compass only
   const h=compassHdg!=null?compassHdg:(me?me.heading:null);
-  $('hdgtxt').textContent=fmtHdg(h);
   $('dial').setAttribute('transform','rotate('+(-(h||0))+' 50 50)');
 }
 function setStatus(html){$('status').innerHTML=html;}
@@ -544,6 +555,11 @@ function onParentPos(p){
 addEventListener('message',ev=>{
   if(!EMBED||ev.origin!==location.origin||!ev.data)return;
   if(ev.data.type==='odi-parent-pos')onParentPos(ev.data.pos);
+  else if(ev.data.type==='odi-parent-heading')setCompassHdg(ev.data.heading);
+  else if(ev.data.type==='odi-parent-compass'){
+    if(ev.data.state==='granted')toast('方位センサーを許可しました');
+    else if(ev.data.state==='denied')toast('方位センサーが許可されませんでした');
+  }
   else if(ev.data.type==='odi-parent-gps'){
     if(ev.data.state==='denied'){
       clearTimeout(gpsTimer);
@@ -629,17 +645,30 @@ function maybeSendPos(){
   sendWs({type:'pos',lat:me.lat,lng:me.lng,acc:me.acc,heading:compassHdg!=null?compassHdg:me.heading,ts:me.ts});
 }
 // ---------- compass ----------
+function setCompassHdg(h){
+  if(h==null||!isFinite(h))return;
+  compassHdg=(h%360+360)%360;updateBottom();
+  if(me)draw();
+}
 function onOrient(e){
   let h=null;
   if(typeof e.webkitCompassHeading==='number')h=e.webkitCompassHeading;
   else if(e.absolute&&typeof e.alpha==='number')h=360-e.alpha;
   else if(typeof e.alpha==='number'&&compassHdg===null)h=360-e.alpha;
-  if(h!=null&&isFinite(h)){compassHdg=(h%360+360)%360;updateBottom();
-    if(me)draw();}
+  setCompassHdg(h);
 }
 addEventListener('deviceorientationabsolute',onOrient);
 addEventListener('deviceorientation',onOrient);
 $('compass').addEventListener('click',async()=>{
+  // Embed mode: the parent page owns the orientation permission
+  // and sensor (same split as geolocation). requestPermission
+  // from inside this iframe returned denied in Bluetooth Browser
+  // (v131 report) even on a real tap, so ask the parent instead;
+  // it also requests on the TAK-tab press, a parent-page gesture.
+  if(EMBED){
+    try{window.parent.postMessage({type:'odi-compass-request'},location.origin);}catch(e){}
+    return;
+  }
   try{
     if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
       const r=await DeviceOrientationEvent.requestPermission();
@@ -927,7 +956,7 @@ $('s-go').addEventListener('click',()=>{
 // ---------- init ----------
 document.body.classList.toggle('hq',HQ);
 document.body.classList.toggle('embed',qs.get('embed')==='1');
-// v114: any right-side popup hides the compass underneath it
+// any right-side popup hides the right rail underneath it
 (()=>{const pops=['caspop','meshpop','selinfo','casmodal'].map($);
   const sync=()=>document.body.classList.toggle('pop-open',
     pops.some(el=>el.classList.contains('show')));
