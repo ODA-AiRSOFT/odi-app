@@ -300,6 +300,13 @@ export class GameRoom {
     this.droneTimers = new Map(); // team -> auto-stop timer
     this.autoResetTimer = null; // v103: end -> automatic reset
     this.autoResetAt = null; // v104: epoch ms, for HQ countdown label
+    // v134: the game ends ONLY by HQ operation or the time limit
+    // (user decision 2026-12-26). No wipe-out auto-end, and a server
+    // restart must not end it either: the live game state is
+    // snapshotted to DO storage (saveGame) and restored on boot.
+    this.endReason = null; // 'hq' | 'timeout' | null
+    this.saveGameTimer = null;
+    this.lastSavedPhase = 'lobby';
     // v107 GPS map (gps-map.html): memory-only positions / marks / CAS
     // requests from map-only connections. Never persisted, never sent
     // to the enemy team (HQ map sees both). Separate from player
@@ -389,7 +396,145 @@ export class GameRoom {
       } else {
         await state.storage.put('master', this.masterData());
       }
+      // v134: restore the live game (phase / players / timers) so a
+      // DO restart (deploy, eviction) never drops a running game
+      // back to the waiting room.
+      const game = await state.storage.get('game');
+      if (game) this.restoreGame(game);
     });
+  }
+
+  // v134: snapshot of everything needed to continue the current
+  // game after a DO restart. Positions/marks/CAS live state and
+  // drone sessions stay memory-only (they re-form on reconnect);
+  // the game itself must not end because the server restarted.
+  gameData() {
+    return {
+      v: 1, savedAt: Date.now(),
+      phase: this.phase, winner: this.winner, draw: this.draw,
+      endReason: this.endReason,
+      endsAt: this.endsAt, autoResetAt: this.autoResetAt,
+      rules: this.rules, gameRoles: this.gameRoles,
+      players: [...this.players.values()].map(p => ({
+        key: p.key, playerId: p.playerId, name: p.name, team: p.team,
+        roleId: p.roleId, hp: p.hp, status: p.status,
+        ready: !!p.ready, inGame: !!p.inGame,
+        parts: this.partsOf(p), woundNext: p.woundNext || 0,
+        healDeadline: p.healDeadline || null,
+      })),
+      deviceIds: [...this.deviceIds.entries()],
+      droneUses: this.droneUses,
+      casUses: this.casUses, casCooldownUntil: this.casCooldownUntil,
+      mapSeq: this.mapSeq,
+    };
+  }
+  // Coalesced snapshot write. Called from broadcastState(), which
+  // every game-state mutation already goes through, so hits /
+  // heals / joins / start / end / reset are all covered without
+  // sprinkling save calls (and missing one).
+  saveGame() {
+    // phase transitions (start / end / reset) write immediately:
+    // losing one of those to a restart is exactly the failure this
+    // snapshot exists to prevent. Everything else coalesces.
+    if (this.phase !== this.lastSavedPhase) {
+      this.lastSavedPhase = this.phase;
+      if (this.saveGameTimer) {
+        clearTimeout(this.saveGameTimer); this.saveGameTimer = null;
+      }
+      const put = this.state.storage.put('game', this.gameData());
+      if (this.state.waitUntil) this.state.waitUntil(put.catch(() => {}));
+      else put.catch(() => {});
+      return;
+    }
+    if (this.saveGameTimer) return;
+    this.saveGameTimer = setTimeout(() => {
+      this.saveGameTimer = null;
+      const put = this.state.storage.put('game', this.gameData());
+      if (this.state.waitUntil) this.state.waitUntil(put.catch(() => {}));
+      else put.catch(() => {});
+    }, 200);
+  }
+  restoreGame(g) {
+    if (!g || !['lobby', 'playing', 'ended'].includes(g.phase)) return;
+    this.phase = g.phase;
+    this.winner = g.winner || null;
+    this.draw = !!g.draw;
+    this.endReason = g.endReason || null;
+    this.endsAt = Number.isFinite(g.endsAt) ? g.endsAt : null;
+    this.autoResetAt = Number.isFinite(g.autoResetAt) ? g.autoResetAt : null;
+    if (g.rules) this.rules = { ...this.settings, ...g.rules };
+    if (Array.isArray(g.gameRoles) && g.gameRoles.length)
+      this.gameRoles = sanitizeRoles(g.gameRoles, this.gameRoles);
+    this.players = new Map();
+    for (const p of (Array.isArray(g.players) ? g.players : [])) {
+      if (!p || typeof p.key !== 'string') continue;
+      this.players.set(p.key, {
+        key: p.key,
+        playerId: Math.max(1, Math.floor(Number(p.playerId) || 1)),
+        name: String(p.name || 'no-name').slice(0, 20),
+        team: p.team === 'B' ? 'B' : 'A',
+        roleId: this.roles.some(r => r.id === p.roleId) ? p.roleId : this.roles[0].id,
+        hp: Math.max(0, Math.min(99, Math.floor(Number(p.hp) || 0))),
+        status: ['alive', 'injured', 'retired'].includes(p.status) ? p.status : 'alive',
+        // nobody is connected right after a restart; clients flip
+        // this back on rejoin. inGame/HP/status carry over as-is.
+        online: false, bleRx: false, bleTx: false,
+        ready: this.phase === 'lobby' ? false : !!p.ready,
+        inGame: !!p.inGame,
+        parts: Array.isArray(p.parts) && p.parts.length === 4
+          ? p.parts.map(v => [0, 1, 2].includes(v) ? v : 0) : [0, 0, 0, 0],
+        woundNext: Math.max(0, Math.floor(Number(p.woundNext) || 0)),
+        healDeadline: Number.isFinite(p.healDeadline) ? p.healDeadline : null,
+      });
+    }
+    this.deviceIds = new Map(
+      (Array.isArray(g.deviceIds) ? g.deviceIds : [])
+        .filter(e => Array.isArray(e) && this.players.has(e[0]) &&
+          Number.isFinite(e[1])));
+    this.shooterMap = new Map();
+    for (const p of this.players.values()) {
+      if (!p.inGame) continue;
+      const s = this.shooterIdOf(p);
+      if (s != null) this.shooterMap.set(s, p.key);
+    }
+    if (g.droneUses) this.droneUses = { A: g.droneUses.A | 0, B: g.droneUses.B | 0 };
+    if (g.casUses) this.casUses = { A: g.casUses.A | 0, B: g.casUses.B | 0 };
+    if (g.casCooldownUntil) this.casCooldownUntil = {
+      A: Number(g.casCooldownUntil.A) || 0, B: Number(g.casCooldownUntil.B) || 0 };
+    if (Number.isFinite(g.mapSeq)) this.mapSeq = g.mapSeq;
+    // re-arm timers from their absolute deadlines
+    const now = Date.now();
+    if (this.phase === 'playing') {
+      if (this.endsAt) {
+        if (this.endsAt <= now) {
+          // the time limit ran out while the server was down:
+          // that is the one automatic end that stays (user decision)
+          this.gameTimer = setTimeout(() => this.onTimeout(), 0);
+        } else {
+          this.gameTimer = setTimeout(() => this.onTimeout(), this.endsAt - now);
+        }
+      }
+      for (const p of this.players.values()) {
+        if (p.status !== 'injured' || !p.healDeadline) continue;
+        if (p.healDeadline <= now) {
+          // grace expired during the outage: retire, but the game
+          // itself continues (no wipe-out end anymore)
+          p.status = 'retired'; p.healDeadline = null;
+        } else {
+          this.armHealGrace(p, p.healDeadline);
+        }
+      }
+    }
+    if (this.phase === 'ended' && this.endReason === 'timeout' && this.autoResetAt) {
+      const wait = Math.max(0, this.autoResetAt - now);
+      this.autoResetTimer = setTimeout(() => {
+        this.autoResetTimer = null; this.autoResetAt = null;
+        if (this.phase === 'ended') this.resetGame();
+      }, wait);
+    }
+    this.lastSavedPhase = this.phase;
+    console.log('game restored:', this.phase,
+      this.players.size, 'players, endReason:', this.endReason);
   }
 
   masterData() {
@@ -550,7 +695,14 @@ export class GameRoom {
     this.clearHealGrace(p);
     const min = Number(this.rules.healGraceMin) || 0;
     if (min <= 0 || this.phase !== 'playing' || p.status !== 'injured') return;
-    p.healDeadline = Date.now() + min * 60000;
+    this.armHealGrace(p, Date.now() + min * 60000);
+  }
+  // v134: separate arming so restoreGame can re-arm from the saved
+  // absolute deadline instead of restarting the full grace period.
+  armHealGrace(p, deadline) {
+    const t = this.healTimers.get(p.key);
+    if (t) { clearTimeout(t); this.healTimers.delete(p.key); }
+    p.healDeadline = deadline;
     const timer = setTimeout(() => {
       this.healTimers.delete(p.key);
       if (this.phase !== 'playing' || p.status !== 'injured') return;
@@ -560,8 +712,9 @@ export class GameRoom {
       this.notifyPlayer(p, { type: 'retired', hp: p.hp,
         parts: this.partsOf(p), reason: 'heal-grace' });
       this.broadcastState();
-      this.checkWipe();
-    }, min * 60000);
+      // v134: no wipe-out end; the game continues until HQ ends it
+      // or the time limit runs out.
+    }, Math.max(0, deadline - Date.now()));
     this.healTimers.set(p.key, timer);
   }
   clearAllHealGrace() {
@@ -762,6 +915,7 @@ export class GameRoom {
       casUses: this.casUses,
       casCooldownUntil: this.casCooldownUntil,
       endsAt: this.endsAt,
+      endReason: this.endReason, // v134: 'hq' | 'timeout' | null
       autoResetAt: this.autoResetAt || null, // v104
       draw: this.draw,
       serverNow: Date.now(),
@@ -779,7 +933,10 @@ export class GameRoom {
       }),
     };
   }
-  broadcastState() { this.broadcast(this.publicState()); }
+  broadcastState() {
+    this.broadcast(this.publicState());
+    this.saveGame(); // v134: keep the restart snapshot current
+  }
 
   // ---- v107 GPS map ----
   // Audience for one team's map data: that team's map connections plus
@@ -987,7 +1144,8 @@ export class GameRoom {
         Date.now() + this.casSettings.cooldownSec * 1000;
     this.casNotify({ type: 'casImpact', serverNow: Date.now() }, cas);
     this.broadcastState();
-    this.checkWipe();
+    // v134: even a blast that retires a whole team does not end
+    // the game; HQ operation or the time limit ends it.
   }
   allocId(team, exceptKey) {
     const used = new Set([...this.players.values()]
@@ -1464,6 +1622,20 @@ export class GameRoom {
       // (new record, bench record, or a record that left earlier).
       // An existing participant reconnecting keeps its state.
       if (this.joinMidGame(player)) this.broadcastState();
+      else if (this.phase === 'playing' && player.inGame) {
+        // v134: an existing participant reconnecting (page reload,
+        // server restart) gets the start parameters again as a
+        // resync, so the client can re-arm its devices and stay on
+        // the game screen instead of falling back to waiting.
+        if (this.gameMode === 'nobt')
+          this.send(ws, { type: 'start', gameMode: 'nobt', resync: true,
+            endsAt: this.endsAt, serverNow: Date.now() });
+        else
+          this.send(ws, { ...this.startMessage(player), resync: true,
+            myStatus: player.status, myHp: player.hp,
+            parts: this.partsOf(player),
+            healDeadline: player.healDeadline || null });
+      }
       this.broadcastState();
       this.notifyDroneState(ws, conn);
       return;
@@ -1563,6 +1735,7 @@ export class GameRoom {
       this.clearAllHealGrace();
       this.shooterMap.clear(); this.deviceIds.clear();
       this.phase = 'playing'; this.winner = null; this.draw = false;
+      this.endReason = null;
       this.rules = { ...this.settings };
       this.gameRoles = this.roles.map(r => ({ ...r }));
       if (this.gameMode !== 'nobt') {
@@ -1620,7 +1793,7 @@ export class GameRoom {
     }
 
     if (conn.role === 'hq' && msg.type === 'end') {
-      this.endGame(null, false);
+      this.endGame(null, false, 'hq');
       return;
     }
 
@@ -1738,10 +1911,8 @@ export class GameRoom {
         return;
       }
       this.broadcastState();
-      // Only a status change (retire / injure-that-retires) can wipe a
-      // team. HQ corrections (team/role/hp) and record removal must
-      // never end the game by themselves; HQ ends it manually.
-      if (msg.action === 'status') this.checkWipe();
+      // v134: no status change ends the game by itself, not even
+      // retiring a whole team. HQ ends it with the end operation.
       return;
     }
 
@@ -1862,8 +2033,8 @@ export class GameRoom {
       this.sendFriendlyUpdates(null);
       conn.role = null; conn.key = null;
       this.broadcastState();
-      // No checkWipe here: a player leaving (or a stale record being
-      // cleaned up) must not end the game; HQ ends it manually.
+      // A player leaving (or a stale record being cleaned up) must
+      // not end the game; HQ ends it manually (v134).
       return;
     }
 
@@ -1964,7 +2135,8 @@ export class GameRoom {
         this.send(ws, { type: 'injured', hp: me.hp, parts: this.partsOf(me), healDeadline: me.healDeadline || null });
       }
       this.broadcastState();
-      this.checkWipe();
+      // v134: a hit that retires the last standing player does not
+      // end the game (wipe-out auto-end abolished).
     }
   }
 
@@ -1992,6 +2164,7 @@ export class GameRoom {
     this.clearAllHealGrace();
     this.shooterMap.clear(); this.deviceIds.clear();
     this.phase = 'lobby'; this.winner = null; this.draw = false;
+    this.endReason = null;
     this.endsAt = null;
     clearTimeout(this.gameTimer);
     for (const p of this.players.values()) {
@@ -2003,7 +2176,11 @@ export class GameRoom {
     this.broadcastState();
   }
 
-  endGame(winner, draw) {
+  // v134: the ONLY two ways a game ends (user decision 2026-12-26):
+  // HQ operation (reason 'hq') and the time limit (reason
+  // 'timeout'). Wipe-out auto-end is abolished: a team at zero
+  // standing keeps playing until a human ends it.
+  endGame(winner, draw, reason) {
     if (this.phase !== 'playing') return;
     this.casStop('end'); // v108: no impact after the game ends
     this.stopAllDrones('end');
@@ -2013,21 +2190,26 @@ export class GameRoom {
     this.phase = 'ended';
     this.winner = winner;
     this.draw = !!draw;
+    this.endReason = reason === 'timeout' ? 'timeout' : 'hq';
     this.endsAt = null;
     clearTimeout(this.gameTimer);
-    // v103: automatic reset after the result has been shown/heard, so
-    // HQ no longer has to press reset before the next game.
-    // v105: set autoResetAt (and arm the timer) BEFORE broadcasting the
-    // ended state. In v104 it was set after broadcastState(), so the
-    // state HQ received had autoResetAt=null and nothing re-sent it
-    // until the reset itself -- the countdown never appeared.
+    console.log('game ended:', this.endReason,
+      'winner:', this.winner, 'draw:', this.draw);
+    // Automatic reset stays ONLY for a time-limit end (the one
+    // automatic end left). An HQ-ended game stays on the result
+    // screen until HQ presses reset: start/end are human decisions.
+    // v105: set autoResetAt (and arm the timer) BEFORE broadcasting
+    // the ended state, or HQ never sees the countdown.
     clearTimeout(this.autoResetTimer);
-    this.autoResetAt = Date.now() + 10000; // v104: HQ countdown label
-    this.autoResetTimer = setTimeout(() => {
-      this.autoResetTimer = null; this.autoResetAt = null;
-      if (this.phase === 'ended') this.resetGame();
-    }, 10000);
-    this.broadcast({ type: 'end', winner, draw: this.draw });
+    this.autoResetTimer = null; this.autoResetAt = null;
+    if (this.endReason === 'timeout') {
+      this.autoResetAt = Date.now() + 10000; // v104: HQ countdown label
+      this.autoResetTimer = setTimeout(() => {
+        this.autoResetTimer = null; this.autoResetAt = null;
+        if (this.phase === 'ended') this.resetGame();
+      }, 10000);
+    }
+    this.broadcast({ type: 'end', winner, draw: this.draw, reason: this.endReason });
     this.broadcastState();
   }
 
@@ -2037,37 +2219,8 @@ export class GameRoom {
     const standing = t => [...this.players.values()]
       .filter(p => p.team === t && p.inGame && p.status !== 'retired').length;
     const a = standing('A'), b = standing('B');
-    if (a === b) this.endGame(null, true);
-    else this.endGame(a > b ? 'A' : 'B', false);
-  }
-
-  checkWipe() {
-    if (this.gameMode === 'nobt' || this.phase !== 'playing') return;
-    const teams = ['A', 'B'].map(t => {
-      const ps = [...this.players.values()].filter(p => p.team === t && p.inGame);
-      return {
-        team: t, total: ps.length,
-        standing: ps.filter(p => p.status !== 'retired').length,
-        online: ps.filter(p => p.online).length,
-      };
-    });
-    // Single-team / solo tests never end by wipe: both teams must
-    // have at least one participant.
-    if (teams.some(t => t.total === 0)) return;
-    // Safety: only judge a wipe while both teams have at least one
-    // online participant. Otherwise a stale offline record on the
-    // other team counts as "survivors" and one HQ retire action ends
-    // a test game. Disconnected players still count as participants
-    // for total/standing (they may reconnect); HQ can remove a stale
-    // record or end the game manually.
-    if (teams.some(t => t.online === 0)) return;
-    const wiped = teams.filter(t => t.standing === 0);
-    const standing = teams.filter(t => t.standing > 0);
-    if (wiped.length === 1 && standing.length === 1) {
-      this.endGame(standing[0].team, false);
-    } else if (wiped.length === 2) {
-      this.endGame(null, true);
-    }
+    if (a === b) this.endGame(null, true, 'timeout');
+    else this.endGame(a > b ? 'A' : 'B', false, 'timeout');
   }
 
   onClose(ws) {
