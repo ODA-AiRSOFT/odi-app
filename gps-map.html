@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>ODi GPS MAP</title>
 <style>
-:root{--accent:#ffa500;--bg:#000;--panel:rgba(8,8,8,.82);--line:rgba(255,255,255,.28);--txt:#fff;--mut:#bbb;--a:#ffa500;--b:#37b6ff;--ok:#35d05a;--ng:#ff453a}
+:root{--accent:#ffa500;--bg:#000;--panel:rgba(8,8,8,.82);--line:rgba(255,255,255,.28);--txt:#fff;--mut:#bbb;--a:#ff2a1a;--b:#ffd400;--team-a:#ff2a1a;--team-b:#ffd400;--ok:#35d05a;--ng:#ff453a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:"Noto Sans JP",system-ui,sans-serif;overflow-x:hidden;touch-action:none}
 /* v129: absolute + 140px taller than the layout viewport: a fixed canvas
@@ -413,7 +413,7 @@ function drawMesh(){
     if(major){ctx.fillStyle='rgba(255,200,120,.95)';ctx.fillText(String(Math.round(n%100000)).padStart(5,'0'),66,y-3);}
   }
 }
-function teamColor(t){return t==='B'?'#37b6ff':'#ffa500';}
+function teamColor(t){return t==='B'?'#ffd400':'#ff2a1a';} // A red / B yellow (airsoft team colours)
 function label(x,y,text,color){
   ctx.font='700 13px system-ui';ctx.textAlign='center';
   const w=ctx.measureText(text).width+12;
@@ -426,8 +426,8 @@ function drawPerson(p,isMe){
   const mpp=metersPerPx(p.lat),stale=Date.now()-(p.ts||0)>20000;
   ctx.save();if(stale)ctx.globalAlpha=.45;
   if(p.acc){ctx.beginPath();ctx.arc(s.x,s.y,Math.max(4,p.acc/mpp),0,7);
-    ctx.fillStyle=isMe?'rgba(255,165,0,.16)':'rgba(55,182,255,.14)';ctx.fill();
-    ctx.strokeStyle=isMe?'rgba(255,165,0,.7)':'rgba(55,182,255,.7)';ctx.stroke();}
+    ctx.fillStyle=p.team==='B'?'rgba(255,212,0,.14)':'rgba(255,42,26,.16)';ctx.fill();
+    ctx.strokeStyle=p.team==='B'?'rgba(255,212,0,.7)':'rgba(255,42,26,.7)';ctx.stroke();}
   const hdg=isMe?(compassHdg!=null?compassHdg:p.heading):p.heading;
   ctx.translate(s.x,s.y);
   if(hdg!=null&&isFinite(hdg)){ctx.rotate(hdg*D2R);
