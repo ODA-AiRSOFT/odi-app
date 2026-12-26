@@ -12,7 +12,8 @@
 body{margin:0;background:#111;color:#f5f5f5;font-family:'Noto Sans JP',sans-serif;text-align:center;padding:48px 20px;padding-top:96px}
 h1{font-size:28px}
 .sub{color:#bbb;margin-bottom:36px}
-.choice{display:block;max-width:420px;margin:18px auto;padding:28px;font-size:26px;font-weight:700;color:#fff;background:#ff7a00;border-radius:16px;text-decoration:none}
+.choice{display:flex;align-items:center;justify-content:center;gap:14px;max-width:420px;margin:18px auto;padding:28px;font-size:26px;font-weight:700;color:#fff;background:#ff7a00;border-radius:16px;text-decoration:none}
+.choice svg{width:34px;height:34px;flex:0 0 auto}
 .choice.android{background:#2e7d32}
 
 /* v75: fixed header + bottom footer */
@@ -31,8 +32,8 @@ body{padding-top:64px}
 <div class="odi-topbar"><a href="index.html?openExternalBrowser=1#top">← TOPへ戻る</a><div class="odi-title">ODi 初期設定マニュアル</div><div class="odi-spacer"></div></div>
 <h1>ODi 初期設定マニュアル</h1>
 <div class="sub">使っているスマホを選んでください</div>
-<a class="choice" href="manual-iphone.html">iPhone</a>
-<a class="choice android" href="manual-android.html">Android</a>
+<a class="choice" href="manual-iphone.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 5h3"/><path d="M10.5 18.8h3"/></svg>iPhone</a>
+<a class="choice android" href="manual-android.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 4.5 9.5 7M16.5 4.5 14.5 7"/><path d="M5 17v-6a7 7 0 0 1 14 0v6z"/><circle cx="9.3" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="14.7" cy="12" r="1" fill="currentColor" stroke="none"/><path d="M5 13.5H3.8M20.2 13.5H19"/></svg>Android</a>
 <div class="odi-footer">ODi 初期設定マニュアル<br>© 2026 ODA All Rights Reserved.</div>
 
 <script>

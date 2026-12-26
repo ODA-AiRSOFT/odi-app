@@ -59,9 +59,13 @@ body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 #railpanel #casbtn svg{fill:currentColor;stroke:none}
 #railpanel #b-follow.on{background:rgba(255,165,0,.16);color:var(--accent)}
 #railpanel #b-mark.on{background:#fff;color:#000}
-#scale{position:fixed;left:var(--edge);bottom:calc(var(--bedge) + 22px);z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000;text-align:left}
+/* attribution + scale are the exception to the 20px edge rule:
+   tucked into the very bottom-left corner (4px + safe-area;
+   --bedge already carries the embed 140px offset, so -16px
+   lands 4px above the visible bottom). */
+#scale{position:fixed;left:calc(4px + env(safe-area-inset-left,0px));bottom:calc(var(--bedge) + 6px);z-index:4;font-size:11px;color:#fff;text-shadow:0 1px 3px #000;text-align:left}
 #scalebar{height:5px;border-left:2px solid #fff;border-right:2px solid #fff;border-bottom:2px solid #fff;margin-top:2px}
-#attr{position:fixed;left:var(--edge);bottom:var(--bedge);z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
+#attr{position:fixed;left:calc(4px + env(safe-area-inset-left,0px));bottom:calc(var(--bedge) - 16px);z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
 #attr a{color:#ddd}
 /* common part: right-side popup (.pop) for mesh / CAS / mark /
    CAS stepper. Absolute, not fixed: fixed layers clip at the
@@ -650,12 +654,28 @@ function setCompassHdg(h){
   compassHdg=(h%360+360)%360;updateBottom();
   if(me)draw();
 }
+// webkitCompassHeading / alpha heading is referenced to the device's
+// natural (portrait) top edge. In landscape the screen top edge is a
+// device side edge, so add the screen rotation angle to get the
+// direction the top of the screen faces (v132: landscape showed E
+// while facing S, exactly 90deg off). Headings relayed from the
+// parent page are already corrected there; GPS heading needs no fix.
+function screenAngleDeg(){
+  try{
+    if(screen.orientation&&typeof screen.orientation.angle==='number')
+      return ((screen.orientation.angle%360)+360)%360;
+  }catch(e){}
+  if(typeof window.orientation==='number')
+    return ((window.orientation%360)+360)%360;
+  return 0;
+}
 function onOrient(e){
   let h=null;
   if(typeof e.webkitCompassHeading==='number')h=e.webkitCompassHeading;
   else if(e.absolute&&typeof e.alpha==='number')h=360-e.alpha;
   else if(typeof e.alpha==='number'&&compassHdg===null)h=360-e.alpha;
-  setCompassHdg(h);
+  if(h==null||!isFinite(h))return;
+  setCompassHdg(h+screenAngleDeg());
 }
 addEventListener('deviceorientationabsolute',onOrient);
 addEventListener('deviceorientation',onOrient);
