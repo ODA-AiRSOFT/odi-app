@@ -525,7 +525,10 @@ export class GameRoom {
         }
       }
     }
-    if (this.phase === 'ended' && this.endReason === 'timeout' && this.autoResetAt) {
+    if (this.phase === 'ended') {
+      // Every end auto-resets, including an HQ end restored from a
+      // snapshot taken before that rule (autoResetAt may be null).
+      if (!this.autoResetAt) this.autoResetAt = now + 10000;
       const wait = Math.max(0, this.autoResetAt - now);
       this.autoResetTimer = setTimeout(() => {
         this.autoResetTimer = null; this.autoResetAt = null;
@@ -2195,20 +2198,17 @@ export class GameRoom {
     clearTimeout(this.gameTimer);
     console.log('game ended:', this.endReason,
       'winner:', this.winner, 'draw:', this.draw);
-    // Automatic reset stays ONLY for a time-limit end (the one
-    // automatic end left). An HQ-ended game stays on the result
-    // screen until HQ presses reset: start/end are human decisions.
+    // Automatic reset after EVERY end (user decision 2026-12-27):
+    // HQ-ended and time-limit-ended games both return to the lobby
+    // 10s later; HQ can still reset immediately during the countdown.
     // v105: set autoResetAt (and arm the timer) BEFORE broadcasting
     // the ended state, or HQ never sees the countdown.
     clearTimeout(this.autoResetTimer);
-    this.autoResetTimer = null; this.autoResetAt = null;
-    if (this.endReason === 'timeout') {
-      this.autoResetAt = Date.now() + 10000; // v104: HQ countdown label
-      this.autoResetTimer = setTimeout(() => {
-        this.autoResetTimer = null; this.autoResetAt = null;
-        if (this.phase === 'ended') this.resetGame();
-      }, 10000);
-    }
+    this.autoResetAt = Date.now() + 10000; // v104: HQ countdown label
+    this.autoResetTimer = setTimeout(() => {
+      this.autoResetTimer = null; this.autoResetAt = null;
+      if (this.phase === 'ended') this.resetGame();
+    }, 10000);
     this.broadcast({ type: 'end', winner, draw: this.draw, reason: this.endReason });
     this.broadcastState();
   }
