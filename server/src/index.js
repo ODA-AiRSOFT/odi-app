@@ -728,21 +728,24 @@ export class GameRoom {
 
   // v49: QR proximity heal tokens. An injured player requests a
   // one-time token; a medic must physically scan the QR shown on the
-  // injured player's screen. Tokens expire in 45s and are single-use.
+  // injured player's screen. One token per injury: it does not rotate
+  // or expire while injured (2026-12-27, honor system within the
+  // group); it is invalidated on revive / retirement / reset and is
+  // single-use.
   clearHealTokens(key) {
     for (const [t, rec] of this.healTokens)
       if (rec.key === key) this.healTokens.delete(t);
   }
   issueHealToken(player) {
-    const now = Date.now();
+    // Same injury, same token: re-requests (reconnect, reload) return
+    // the existing token instead of rotating the QR.
     for (const [t, rec] of this.healTokens)
-      if (rec.exp <= now || rec.used) this.healTokens.delete(t);
+      if (rec.key === player.key && !rec.used) return { token: t };
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
     const token = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
-    const exp = now + 45000;
-    this.healTokens.set(token, { key: player.key, exp, used: false });
-    return { token, exp };
+    this.healTokens.set(token, { key: player.key, used: false });
+    return { token };
   }
 
   // v70: public access flags (never the password or its hash)
@@ -2070,8 +2073,8 @@ export class GameRoom {
     // while playing.
     if (msg.type === 'healToken') {
       if (this.gameMode === 'nobt' || this.phase !== 'playing' || !me.inGame || me.status !== 'injured') return;
-      const { token, exp } = this.issueHealToken(me);
-      this.send(ws, { type: 'healToken', token, exp, serverNow: Date.now() });
+      const { token } = this.issueHealToken(me);
+      this.send(ws, { type: 'healToken', token });
       return;
     }
 
@@ -2097,7 +2100,6 @@ export class GameRoom {
         const rec = this.healTokens.get(String(msg.token || ''));
         if (!rec) { fail('bad-token'); return; }
         if (rec.used) { fail('used-token'); return; }
-        if (rec.exp <= Date.now()) { this.healTokens.delete(String(msg.token)); fail('expired-token'); return; }
         target = this.players.get(rec.key);
         if (!target) { fail('bad-token'); return; }
         if (msg.target && String(msg.target) !== target.key) { fail('wrong-player'); return; }
