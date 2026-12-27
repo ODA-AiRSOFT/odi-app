@@ -1979,15 +1979,23 @@ export class GameRoom {
         if (!validLL) { fail('bad-coord'); return; }
         const type = CAS_TYPES.includes(msg.casType) ? msg.casType : null;
         if (!type) { fail('bad-type'); return; }
-        if (this.phase !== 'playing' || this.gameMode === 'nobt') {
-          fail('not-playing'); return;
-        }
         if (this.casActive) { fail('busy'); return; } // simultaneous NG
         if (conn.role === 'maphq') {
+          // HQ arbitrary strike is an operator action, not a player
+          // request: allow it outside 'playing' too (lobby/ended
+          // test firing, nobt). Since v139 every end auto-resets to
+          // the lobby after 10s, gating HQ on 'playing' made HQ CAS
+          // silently fail with not-playing whenever it was tried
+          // between games. Impact damage stays gated in casImpact
+          // (playing + bt only), so a lobby strike only runs the
+          // approach/stepper and damages nobody.
           const team = msg.team === 'B' ? 'B' : 'A';
           this.casLaunch(team, 'maphq', '本部', type, lat, lng, true);
           this.send(ws, { type: 'casResult', ok: true });
           return;
+        }
+        if (this.phase !== 'playing' || this.gameMode === 'nobt') {
+          fail('not-playing'); return;
         }
         const me = this.players.get(conn.key);
         if (!me || !me.inGame) { fail('not-in-game'); return; }

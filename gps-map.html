@@ -308,6 +308,23 @@ const qs=new URLSearchParams(location.search);
 const HQ=qs.get('hq')==='1';
 const EMBED=qs.get('embed')==='1'&&window.parent!==window;
 let center={lat:35.681236,lng:139.767125}, zoom=17, follow=true, layer='photo';
+// Last viewed center survives reloads: HQ CAS aims with the center
+// pin and must stay usable when own GPS is unavailable (denied in
+// the HQ overlay iframe / Bluetooth Browser), instead of resetting
+// to the Tokyo default far from the field.
+let centerTouched=false;
+try{const c=JSON.parse(localStorage.getItem('odi-map-center')||'null');
+ if(c&&isFinite(c.lat)&&isFinite(c.lng))center={lat:c.lat,lng:c.lng};}catch(e){}
+function saveCenter(){try{localStorage.setItem('odi-map-center',
+ JSON.stringify({lat:center.lat,lng:center.lng}));}catch(e){}}
+// No own fix yet and the user has not panned: frame the known
+// player positions so the CAS pin starts on the field.
+function centerOnAllies(){
+ if(me||centerTouched||!allies.size)return;
+ let la=0,ln=0,n=0;
+ for(const p of allies.values()){if(isFinite(p.lat)&&isFinite(p.lng)){la+=p.lat;ln+=p.lng;n++;}}
+ if(n){center={lat:la/n,lng:ln/n};saveCenter();}
+}
 let me=null;               // {lat,lng,acc,heading,speed,ts}
 let compassHdg=null;
 let meshM=Number(localStorage.getItem('odi-map-mesh'))||10;
@@ -316,6 +333,7 @@ let markMode=false, selected=null; // {kind:'mark'|'ally',id}
 const CAS_NAMES={drone:'小型ドローン',mortar:'迫撃砲',fighter:'戦闘機ミサイル',gunship:'ガンシップ'};
 let casSettings=null,casActive=null,casSide=null,casMine=false;
 let casTypeSel='drone',casTeamSel='A',casUses={A:0,B:0},casCooldownUntil={A:0,B:0};
+let casFailMsg=''; // last request failure, kept inside the popup
 let casAudio=null,casTick=null;
 const allies=new Map();    // key -> pos (server-filtered: own team, HQ both)
 const marks=new Map();     // id -> mark (own team, HQ both)
@@ -595,7 +613,8 @@ function onGpsErr(err){
   clearTimeout(gpsTimer);
   const names={1:'位置情報が許可されていません（iPhone設定＞プライバシーとセキュリティ＞位置情報サービスで、このブラウザAppを「このAppの使用中」＋正確な位置情報オン）',
     2:'位置を取得できません（電波の良い場所で再試行）',3:'位置取得が時間切れです'};
-  setStatus((names[err.code]||'位置情報エラー'));
+  setStatus((names[err.code]||'位置情報エラー')
+    +(HQ?'（CASは地図を動かして座標指定できます）':''));
   if(err.code===1){try{localStorage.removeItem('odi-gps-enabled');}catch(e){}}
   if(!me)gpsBtn(true);
 }
@@ -716,7 +735,8 @@ cv.addEventListener('pointermove',e=>{
   const dx=e.clientX-prev.x,dy=e.clientY-prev.y;
   if(downXY&&Math.hypot(e.clientX-downXY.x,e.clientY-downXY.y)>7)moved=true;
   if(moved){follow=false;$('b-follow').classList.remove('on');
-    center=fromScreen(W/2-dx,H/2-dy);draw();}
+    centerTouched=true;
+    center=fromScreen(W/2-dx,H/2-dy);saveCenter();draw();}
 });
 function endPointer(e){
   const wasTap=pointers.size===1&&!moved&&Date.now()-downAt<450;
@@ -814,6 +834,7 @@ function updateCasPop(){
   let d='目標は画面中央の照準。地図を動かして合わせてください。要請すると自動で出撃します。';
   if(me)d+=' 自分から '+Math.round(haversine(me.lat,me.lng,center.lat,center.lng))+'m / '
     +fmtHdg(bearing(me.lat,me.lng,center.lat,center.lng))+'、GPS精度 ±'+Math.round(me.acc||0)+'m。';
+  else d+=' 自分の位置情報が無くても、地図を動かして座標を指定できます。';
   if(!HQ&&casSettings){
     const left=casSettings.maxUses>0?Math.max(0,casSettings.maxUses-(casUses[myTeam]||0)):null;
     if(left!==null)d+=' 残り要請回数 '+left+'回。';
@@ -821,6 +842,7 @@ function updateCasPop(){
     if(cd>0)d+=' クールダウン中（あと'+cd+'秒）。';
   }
   if(casActive)d+=' 現在CAS進行中のため要請できません。';
+  if(casFailMsg)d+=' ⚠ '+casFailMsg;
   $('casdetail').textContent=d;
 }
 // v113 flow: CAS button -> coordinate setting -> bomb selection
@@ -840,9 +862,17 @@ $('casnext').addEventListener('click',()=>casStep(2));
 $('casback').addEventListener('click',()=>casStep(1));
 $('casclose').addEventListener('click',()=>$('caspop').classList.remove('show'));
 $('cassend').addEventListener('click',()=>{
+  // Keep the popup open until the server answers: closing it
+  // immediately made a rejected request (not-playing / busy / ...)
+  // look like nothing happened, with only a transient toast.
+  if(!joinedMap){
+    casFailMsg='サーバー未接続のため要請できません。再接続中です。';
+    updateCasPop();toast(casFailMsg);connect();return;
+  }
+  casFailMsg='';
   sendWs({type:'cas',casType:casTypeSel,lat:center.lat,lng:center.lng,
     team:HQ?casTeamSel:undefined});
-  $('caspop').classList.remove('show');});
+  updateCasPop();});
 function casPlaySound(type,side){
   casStopSound();
   const src=window.CAS_SOUNDS&&CAS_SOUNDS[type]&&CAS_SOUNDS[type][side==='enemy'?'enemy':'ally'];
@@ -878,6 +908,7 @@ $('casmclose').addEventListener('click',()=>$('casmodal').classList.remove('show
 $('casmcancel').addEventListener('click',()=>{
   sendWs({type:'casCancel'});$('casmodal').classList.remove('show');});
 function casOnStart(m){
+  casFailMsg='';$('caspop').classList.remove('show');
   casActive=m.cas;casSide=m.side;casMine=!!m.mine||(HQ&&true)||
     (casActive&&casActive.requesterKey===myKey);
   casPlaySound(casActive.type,casSide);
@@ -938,16 +969,20 @@ function connect(){
       if(m.casActive&&!casActive)
         casOnStart({cas:m.casActive,side:HQ?'hq':(m.casActive.team===myTeam?'ally':'enemy'),
           mine:m.casActive.requesterKey===myKey});
-      lastSent=0;maybeSendPos();draw();}
+      centerOnAllies();lastSent=0;maybeSendPos();draw();}
     else if(m.type==='pos'){if(HQ||m.pos.team===myTeam)allies.set(m.pos.key,m.pos);
-      else allies.delete(m.pos.key);draw();}
+      else allies.delete(m.pos.key);centerOnAllies();draw();}
     else if(m.type==='posRemove'){allies.delete(m.key);draw();}
     else if(m.type==='mark'){if(HQ||m.mark.team===myTeam)marks.set(m.mark.id,m.mark);else marks.delete(m.mark.id);draw();}
     else if(m.type==='markDelete'){marks.delete(m.id);draw();}
     else if(m.type==='casStart'){casOnStart(m);}
     else if(m.type==='casCancel'){casOnEnd(m,'爆撃中止');}
     else if(m.type==='casImpact'){casOnEnd(m,'着弾');}
-    else if(m.type==='casResult'&&!m.ok){toast(CAS_FAIL[m.reason]||'要請できませんでした');}
+    else if(m.type==='casResult'){
+      if(m.ok){casFailMsg='';$('caspop').classList.remove('show');}
+      else{casFailMsg=CAS_FAIL[m.reason]||'要請できませんでした';
+        toast(casFailMsg);updateCasPop();}
+    }
     else if(m.type==='mapClear'){allies.clear();marks.clear();casReqs.clear();draw();} // v123: positions too, no residual
     else if(m.type==='joinRejected'||m.type==='auth'&&m.ok===false){
       joinedMap=false;
