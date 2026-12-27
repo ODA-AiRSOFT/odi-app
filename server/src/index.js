@@ -2236,6 +2236,12 @@ export class GameRoom {
     }
     if (conn && conn.role === 'player') {
       const p = this.players.get(conn.key);
+      // Another live player connection for the same record (reload /
+      // duplicate tab raced the close): the record is still online,
+      // so do not mark it offline or drop its drone for this close.
+      const still = [...this.clients.values()]
+        .some(c => c.role === 'player' && c.key === conn.key);
+      if (still) return;
       if (p) this.droneDownFor(p, 'disconnect');
       for (const [tok, sub] of [...this.droneSubs])
         if (sub.connKey === conn.key) this.droneSubs.delete(tok);
