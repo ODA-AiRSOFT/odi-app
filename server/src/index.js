@@ -286,6 +286,66 @@ const MANUAL_HTML_FILES = ['manual.html', 'manual-iphone.html', 'manual-android.
 const MANUAL_HTML_CHUNK = 40000;   // chars per DO storage value
 const MANUAL_HTML_MAX = 3000000;   // whole-page cap (base64 images incl.)
 
+
+// Idea board (hamburger menu only, shared by everyone with the
+// player password). Stored under its own DO storage key so master
+// saves never touch it. Seeded only when the key has never been
+// written; deleting every card does not re-seed.
+const IDEA_CATEGORIES = ['idea', 'game'];
+const IDEA_STATUSES = ['溜めてる', '検討中', '採用', '見送り'];
+const IDEA_MAX = 500;
+const DEFAULT_IDEAS = [
+  { category: 'idea', title: '偵察モード', pinned: true,
+    detail: 'ピンで指定した場所の半径何メートルに敵がいたら、正確でいいのでGPS通りにピンが立つ。本部で半径のm決められる。敵側は偵察機が過ぎ去った音が聞こえる。爆撃がないということは位置バレしているから、その場所から移動するはず。' },
+  { category: 'idea', title: 'ボタンの擬似クリック感触',
+    detail: 'Androidは振動、iPhoneは見た目＋音。確定系だけ音あり。' },
+  { category: 'idea', title: 'CAS音声起動',
+    detail: 'カンペ読み上げで爆撃要請。iPhone実機確認が先。' },
+  { category: 'game', title: 'スナイパーのみ射撃有効', pinned: true,
+    detail: '狙撃手以外は攻撃力ゼロ。他は索敵・護衛・メディックに回る。' },
+  { category: 'game', title: '殲滅戦',
+    detail: '基本形。終了判断は本部か時間制限。' },
+  { category: 'game', title: '時間制限サバイバル',
+    detail: '片チームが時間いっぱい生き残れば勝ち。' },
+  { category: 'game', title: 'VIP護衛',
+    detail: '小隊長をVIPにして目的地まで送る。VIPはHP多め、射撃はルールで禁止。' },
+  { category: 'game', title: 'メディック戦',
+    detail: '治療猶予を短くして、ケガ＝ほぼ退場の緊張感。' },
+  { category: 'game', title: 'CAS縛り戦',
+    detail: 'FOだけが火力。座標指定が主戦力になる。' },
+  { category: 'game', title: 'ドローン偵察戦',
+    detail: 'ドローン役の映像だけで敵位置を共有して攻める。TAKマークで情報共有。' },
+  { category: 'game', title: '味方撃ちON戦',
+    detail: 'フレンドリーファイア有効で、誤射が怖い慎重な戦い。' },
+  { category: 'game', title: 'Bluetoothなし戦',
+    detail: '音声アナウンスだけで回す軽いゲーム。機器なしでも参加できる。' },
+  { category: 'game', title: '途中参加無限戦',
+    detail: '退場したら退出→再参加で満タン復帰。リスポーン制のデスマッチ。' },
+  { category: 'game', title: '本部イベント戦',
+    detail: '本部が任意CASを撃ち込む。予告なしの砲撃で陣地が崩れる。' },
+];
+function sanitizeIdea(raw, fallback) {
+  const base = fallback || {};
+  const title = String(raw && raw.title != null ? raw.title : base.title || '')
+    .trim().slice(0, 80);
+  if (!title) return null;
+  return {
+    id: String(raw && raw.id || base.id || '').slice(0, 40),
+    category: IDEA_CATEGORIES.includes(raw && raw.category)
+      ? raw.category : (base.category || 'idea'),
+    title,
+    detail: String(raw && raw.detail != null ? raw.detail : base.detail || '')
+      .slice(0, 1000),
+    status: IDEA_STATUSES.includes(raw && raw.status)
+      ? raw.status : (base.status || IDEA_STATUSES[0]),
+    pinned: raw && raw.pinned !== undefined ? !!raw.pinned : !!base.pinned,
+    createdAt: Number.isFinite(raw && raw.createdAt) ? raw.createdAt
+      : (base.createdAt || Date.now()),
+    updatedAt: Number.isFinite(raw && raw.updatedAt) ? raw.updatedAt
+      : (base.updatedAt || Date.now()),
+  };
+}
+
 export class GameRoom {
   constructor(state, env) {
     this.state = state;
@@ -308,6 +368,7 @@ export class GameRoom {
     this.voiceSettings = sanitizeVoiceSettings(null); // v40 HQ-editable
     this.rolesV23Migrated = false;
     this.manualText = null; // v72: null = unsaved, serve defaults
+    this.ideas = []; // idea board cards (own storage key 'ideas')
     this.gameRoles = this.roles; // snapshot in effect for current game
     this.endsAt = null; // epoch ms when the current game times out
     this.draw = false;
@@ -426,6 +487,18 @@ export class GameRoom {
       // back to the waiting room.
       const game = await state.storage.get('game');
       if (game) this.restoreGame(game);
+      // idea board: seed the initial cards only when the key has
+      // never been written (an emptied board stays empty)
+      const savedIdeas = await state.storage.get('ideas');
+      if (Array.isArray(savedIdeas)) {
+        this.ideas = savedIdeas.map(x => sanitizeIdea(x)).filter(x => x && x.id);
+      } else {
+        const now = Date.now();
+        this.ideas = DEFAULT_IDEAS.map((d, i) => sanitizeIdea({
+          ...d, id: 'seed-' + (i + 1), createdAt: now + i, updatedAt: now + i,
+        }));
+        await state.storage.put('ideas', this.ideas);
+      }
     });
   }
 
@@ -805,6 +878,76 @@ export class GameRoom {
     return [...new Uint8Array(hash)]
       .map(b => b.toString(16).padStart(2, '0')).join('');
   }
+  saveIdeas() {
+    const put = this.state.storage.put('ideas', this.ideas);
+    if (this.state.waitUntil) this.state.waitUntil(put.catch(() => {}));
+    else put.catch(() => {});
+  }
+  // idea cards go only to connections that proved the player
+  // password (or joined as player / HQ); unauthenticated sockets
+  // that merely fetched the role master never receive them
+  broadcastIdeas() {
+    const msg = { type: 'ideas', ideas: this.ideas };
+    for (const [ws, conn] of this.clients)
+      if (conn.ideaAuthed || conn.role === 'player' || conn.role === 'hq')
+        this.send(ws, msg);
+  }
+  async onIdeaMessage(ws, conn, msg) {
+    const authed = conn.role === 'player' || conn.role === 'hq' ||
+      await this.playerPassOk(msg.pass);
+    if (!authed) {
+      this.send(ws, { type: 'ideasError', error: 'pass' });
+      return;
+    }
+    conn.ideaAuthed = true;
+    if (msg.type === 'ideas') {
+      this.send(ws, { type: 'ideas', ideas: this.ideas });
+      return;
+    }
+    if (msg.type === 'ideaAdd') {
+      if (this.ideas.length >= IDEA_MAX) {
+        this.send(ws, { type: 'ideasError', error: 'full' });
+        return;
+      }
+      const now = Date.now();
+      const idea = sanitizeIdea({
+        ...msg.idea,
+        id: 'i' + now.toString(36) +
+          Math.random().toString(36).slice(2, 8),
+        createdAt: now, updatedAt: now,
+      });
+      if (!idea) {
+        this.send(ws, { type: 'ideasError', error: 'title' });
+        return;
+      }
+      this.ideas.push(idea);
+    } else if (msg.type === 'ideaUpdate') {
+      const idx = this.ideas.findIndex(x => x.id === String(msg.id || ''));
+      if (idx < 0) return;
+      const idea = sanitizeIdea(
+        { ...msg.idea, id: this.ideas[idx].id, updatedAt: Date.now() },
+        this.ideas[idx]);
+      if (!idea) {
+        this.send(ws, { type: 'ideasError', error: 'title' });
+        return;
+      }
+      this.ideas[idx] = idea;
+    } else if (msg.type === 'ideaDelete') {
+      const before = this.ideas.length;
+      this.ideas = this.ideas.filter(x => x.id !== String(msg.id || ''));
+      if (this.ideas.length === before) return;
+    } else if (msg.type === 'ideaPin') {
+      const idea = this.ideas.find(x => x.id === String(msg.id || ''));
+      if (!idea) return;
+      idea.pinned = msg.pinned !== undefined ? !!msg.pinned : !idea.pinned;
+      idea.updatedAt = Date.now();
+    } else {
+      return;
+    }
+    this.saveIdeas();
+    this.broadcastIdeas();
+  }
+
   async playerPassOk(pass) {
     if (!this.playerPassHash) return true;
     return (await this.hashPlayerPass(pass)) === this.playerPassHash;
@@ -1564,6 +1707,14 @@ export class GameRoom {
     if (msg.type === 'playerPassCheck') {
       const ok = await this.playerPassOk(msg.pass);
       this.send(ws, { type: 'playerPassResult', ok, ...this.accessInfo() });
+      return;
+    }
+
+    // idea board (shared, player-password gated, no join needed)
+    if (msg.type === 'ideas' || msg.type === 'ideaAdd' ||
+        msg.type === 'ideaUpdate' || msg.type === 'ideaDelete' ||
+        msg.type === 'ideaPin') {
+      await this.onIdeaMessage(ws, conn, msg);
       return;
     }
 
