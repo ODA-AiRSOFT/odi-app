@@ -400,7 +400,7 @@ function drawTiles(){
 // Auto mesh (B案): pinch zoom alone decides the grid interval.
 // Pick the preset whose on-screen spacing is closest to ~56px, so
 // the grid stays readable at every zoom with zero operation.
-const MESH_PRESETS=[1,2,5,10,20,50,100];
+const MESH_PRESETS=[1,2,5,10,20,50,100,200,500];
 function updateAutoMesh(){
   const mpp=metersPerPx(center.lat);
   let best=MESH_PRESETS[0],bd=1e9;
