@@ -434,7 +434,7 @@ export class GameRoom {
     // requests from map-only connections. Never persisted, never sent
     // to the enemy team (HQ map sees both). Separate from player
     // records so opening the map cannot displace the game connection.
-    this.positions = new Map(); // key -> {key,name,team,lat,lng,acc,heading,ts}
+    this.positions = new Map(); // key -> {key,name,team,lat,lng,acc,heading,ts,fixTs}
     this.mapMarks = new Map();  // id -> {id,team,name,label,lat,lng,ts}
     this.casReqs = new Map();   // v107 legacy request circles (unused by v108 CAS)
     this.mapSeq = 0;
@@ -1157,9 +1157,11 @@ export class GameRoom {
           healDeadline: p.healDeadline || null,
           parts: this.partsOf(p),
           online: p.online, bleRx: p.bleRx, bleTx: p.bleTx, ready: !!p.ready, inGame: !!p.inGame,
-          // browser label is HQ-only info (shown in the ... menu);
-          // participant clients never receive it
-          ...(forHq ? { browser: p.browser || 'ブラウザ不明' } : {}),
+          // browser label (shown in the ... menu) and the GPS fix
+          // time (location pin in the connection icon column) are
+          // HQ-only info; participant clients never receive them
+          ...(forHq ? { browser: p.browser || 'ブラウザ不明',
+            posFixTs: this.posFixTsOf(p.key) } : {}),
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
           selfHeal: !!role.selfHeal, drone: !!role.drone, cas: !!role.cas, cas: !!role.cas,
         };
@@ -1178,6 +1180,30 @@ export class GameRoom {
       }
     }
     this.saveGame(); // v134: keep the restart snapshot current
+  }
+  // HQ location pin: green while the player's last GPS fix is
+  // within 60s, grey otherwise (no fix / stale fix). The fix time
+  // is what the client reports (pos.timestamp); the receive time
+  // alone would stay fresh forever because clients resend their
+  // last fix every few seconds even after GPS updates stop.
+  posFixTsOf(key) {
+    const pos = this.positions.get(key) ||
+      this.positions.get('map:' + key);
+    return pos && Number.isFinite(pos.fixTs) ? pos.fixTs : null;
+  }
+  posFresh(fixTs, now) {
+    return fixTs != null && (now ?? Date.now()) - fixTs <= 60000;
+  }
+  // State to HQ connections only (no saveGame snapshot): position
+  // updates do not broadcast state, so the HQ pin needs this when
+  // a player's fresh/stale status flips.
+  sendStateToHq() {
+    let st = null;
+    for (const [ws, c] of this.clients) {
+      if (c.role !== 'hq') continue;
+      if (!st) st = this.publicState(true);
+      this.send(ws, st);
+    }
   }
 
   // ---- v107 GPS map ----
@@ -2200,14 +2226,32 @@ export class GameRoom {
         const now = Date.now();
         if (conn.lastPosAt && now - conn.lastPosAt < 1000) return; // throttle
         conn.lastPosAt = now;
+        // Keep the client-reported fix time (pos.timestamp) next
+        // to the receive time: the HQ location pin ages by fix
+        // time. A missing/invalid fix time falls back to the
+        // receive time; a future one (client clock ahead) is
+        // clamped to now so the pin cannot stay green forever.
+        const rawFix = Number(msg.ts);
+        const fixTs = Number.isFinite(rawFix) && rawFix > 0
+          ? Math.min(rawFix, now) : now;
+        const rec = this.players.get(conn.key) ||
+          (conn.clientId && this.players.get(conn.clientId));
+        const wasFresh = rec
+          ? this.posFresh(this.posFixTsOf(rec.key), now) : false;
         const pos = {
           key: conn.key, name: conn.name, team, lat, lng,
           acc: Number.isFinite(Number(msg.acc)) ? Math.max(0, Math.min(10000, Number(msg.acc))) : null,
           heading: Number.isFinite(Number(msg.heading)) ? Number(msg.heading) : null,
-          ts: now,
+          ts: now, fixTs,
         };
         this.positions.set(conn.key, pos);
         this.mapSend(team, { type: 'pos', pos });
+        // HQ pin flip (grey->green on first fix, green->grey when
+        // only stale fixes keep arriving): position updates do
+        // not broadcast state, so push the HQ state on the flip.
+        // The 60s expiry with no arrivals is handled HQ-side.
+        if (rec && wasFresh !== this.posFresh(fixTs, now))
+          this.sendStateToHq();
         return;
       }
       if (msg.type === 'mark') {
@@ -2492,8 +2536,11 @@ export class GameRoom {
       const still = [...this.clients.values()]
         .some(c => c.role === 'map' && c.key === conn.key);
       const stored = this.positions.get(conn.key);
-      if (!still && stored && this.positions.delete(conn.key))
+      if (!still && stored && this.positions.delete(conn.key)) {
         this.mapSend(stored.team, { type: 'posRemove', key: conn.key });
+        // HQ location pin goes grey at once, not at the 60s expiry
+        if (this.posFresh(stored.fixTs)) this.sendStateToHq();
+      }
     }
     if (conn && conn.role === 'player') {
       const p = this.players.get(conn.key);
