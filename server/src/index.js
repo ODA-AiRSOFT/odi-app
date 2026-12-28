@@ -39,6 +39,31 @@ function sanitizeAttack(r) {
   return n < 1.5 ? 1 : n < 3 ? 2 : 4;
 }
 
+// HQ shows which browser each player joined from (inside the ...
+// menu, user decision). Only the label is kept, never the raw UA.
+// Bluetooth Browser has no confirmed UA token: a WKWebView UA
+// (iPhone/iPad + AppleWebKit, no Safari/ token, not Bluefy) with
+// the Bluetooth API present is shown as an estimate, not a fact.
+function detectBrowser(userAgent, hasBluetooth) {
+  const ua = String(userAgent || '').slice(0, 512);
+  if (!ua) return 'ブラウザ不明';
+  if (/Bluefy\//.test(ua)) return 'Bluefy';
+  if (/CriOS\//.test(ua)) return 'Chrome（iOS）';
+  if (/FxiOS\//.test(ua)) return 'Firefox（iOS）';
+  if (/EdgiOS\/|EdgA\/|Edg\//.test(ua)) return 'Edge';
+  if (/OPR\/|OPT\//.test(ua)) return 'Opera';
+  if (/SamsungBrowser\//.test(ua)) return 'Samsung Internet';
+  if (/Firefox\//.test(ua)) return 'Firefox';
+  const ios = /iPhone|iPad|iPod/.test(ua);
+  if (ios && /AppleWebKit/.test(ua) && !/Safari\//.test(ua))
+    return hasBluetooth ? 'Bluetooth Browser（推定）' : 'ブラウザ不明';
+  if (/Android/.test(ua) && /; wv\)/.test(ua)) return 'Android WebView';
+  if (/Android/.test(ua) && /Chrome\//.test(ua)) return 'Chrome（Android）';
+  if (/Chrome\//.test(ua)) return 'Chrome';
+  if (/Safari\//.test(ua)) return 'Safari';
+  return 'ブラウザ不明';
+}
+
 function sanitizeTeamNames(input, fallback) {
   const out = { A: fallback.A, B: fallback.B };
   if (input && typeof input === 'object') {
@@ -421,6 +446,7 @@ export class GameRoom {
         ready: !!p.ready, inGame: !!p.inGame,
         parts: this.partsOf(p), woundNext: p.woundNext || 0,
         healDeadline: p.healDeadline || null,
+        browser: p.browser || 'ブラウザ不明',
       })),
       deviceIds: [...this.deviceIds.entries()],
       droneUses: this.droneUses,
@@ -485,6 +511,8 @@ export class GameRoom {
           ? p.parts.map(v => [0, 1, 2].includes(v) ? v : 0) : [0, 0, 0, 0],
         woundNext: Math.max(0, Math.floor(Number(p.woundNext) || 0)),
         healDeadline: Number.isFinite(p.healDeadline) ? p.healDeadline : null,
+        browser: typeof p.browser === 'string' && p.browser
+          ? p.browser.slice(0, 40) : 'ブラウザ不明',
       });
     }
     this.deviceIds = new Map(
@@ -902,7 +930,7 @@ export class GameRoom {
     return list.find(r => r.id === p.roleId) || list[0];
   }
 
-  publicState() {
+  publicState(forHq) {
     return {
       type: 'state',
       phase: this.phase,
@@ -933,6 +961,9 @@ export class GameRoom {
           healDeadline: p.healDeadline || null,
           parts: this.partsOf(p),
           online: p.online, bleRx: p.bleRx, bleTx: p.bleTx, ready: !!p.ready, inGame: !!p.inGame,
+          // browser label is HQ-only info (shown in the ... menu);
+          // participant clients never receive it
+          ...(forHq ? { browser: p.browser || 'ブラウザ不明' } : {}),
           roleId: role.id, roleName: role.name || '-', medic: !!role.medic,
           selfHeal: !!role.selfHeal, drone: !!role.drone, cas: !!role.cas, cas: !!role.cas,
         };
@@ -940,7 +971,16 @@ export class GameRoom {
     };
   }
   broadcastState() {
-    this.broadcast(this.publicState());
+    let plain = null, hqState = null;
+    for (const [ws, c] of this.clients) {
+      if (c.role === 'hq') {
+        if (!hqState) hqState = this.publicState(true);
+        this.send(ws, hqState);
+      } else {
+        if (!plain) plain = this.publicState();
+        this.send(ws, plain);
+      }
+    }
     this.saveGame(); // v134: keep the restart snapshot current
   }
 
@@ -1578,7 +1618,7 @@ export class GameRoom {
         conn.role = 'hq';
         this.send(ws, { type: 'auth', ok: true });
         this.send(ws, { type: 'manualText', manualText: this.manualText || DEFAULT_MANUAL_TEXT });
-        this.send(ws, this.publicState());
+        this.send(ws, this.publicState(true));
         this.notifyDroneState(ws, conn);
         return;
       }
@@ -1590,6 +1630,7 @@ export class GameRoom {
         });
         return;
       }
+      const browser = detectBrowser(msg.userAgent, !!msg.hasBluetooth);
       const team = msg.team === 'B' ? 'B' : 'A';
       const name = String(msg.name || 'no-name').slice(0, 20);
       // null when the client sent no/unknown role: an existing record
@@ -1615,6 +1656,7 @@ export class GameRoom {
           if (roleId) player.roleId = roleId;
         }
         player.name = name;
+        player.browser = browser;
         player.online = true;
         player.ready = true; // v116: joining the waiting room IS ready (no separate ready button)
         for (const [ws2, c2] of this.clients) {
@@ -1634,7 +1676,7 @@ export class GameRoom {
           key, playerId, name, team, roleId: roleId || this.roles[0].id,
           hp: this.settings.hp,
           status: 'alive', online: true, bleRx: false, bleTx: false, ready: true, inGame: false, // v116: join = ready
-          parts: [0, 0, 0, 0], woundNext: 0,
+          parts: [0, 0, 0, 0], woundNext: 0, browser,
         };
         this.players.set(key, player);
       }
