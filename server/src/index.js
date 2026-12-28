@@ -294,7 +294,7 @@ const MANUAL_HTML_MAX = 3000000;   // whole-page cap (base64 images incl.)
 const IDEA_CATEGORIES = ['idea', 'game'];
 const IDEA_STATUSES = ['溜めてる', '検討中', '採用', '見送り'];
 const IDEA_MAX = 500;
-const DEFAULT_IDEAS = [
+const IDEA_SEED_V1 = [
   { category: 'idea', title: '偵察モード', pinned: true,
     detail: 'ピンで指定した場所の半径何メートルに敵がいたら、正確でいいのでGPS通りにピンが立つ。本部で半径のm決められる。敵側は偵察機が過ぎ去った音が聞こえる。爆撃がないということは位置バレしているから、その場所から移動するはず。' },
   { category: 'idea', title: 'ボタンの擬似クリック感触',
@@ -323,6 +323,43 @@ const DEFAULT_IDEAS = [
     detail: '退場したら退出→再参加で満タン復帰。リスポーン制のデスマッチ。' },
   { category: 'game', title: '本部イベント戦',
     detail: '本部が任意CASを撃ち込む。予告なしの砲撃で陣地が崩れる。' },
+];
+
+// Murder-mystery rewrite of the seed cards (user request
+// 2026-12-28). Same meaning, mystery-novel voice. Fresh boards
+// seed from DEFAULT_IDEAS; boards already seeded with the v1
+// wording are migrated in the loader below, but only cards
+// whose title/detail/category still match v1 exactly -- a card
+// the user edited (or added) is never overwritten.
+const DEFAULT_IDEAS = [
+  { category: 'idea', title: '事件現場は、ピンの半径内', pinned: true,
+    detail: '地図にピンを刺せ。半径（本部が決めるm）の中に潜む敵は、GPS通りの正確な位置で姿を現す。敵の耳には、偵察機が過ぎ去る音だけが残る。爆撃が来ない――それは位置が割れたという証拠。容疑者はその場を離れるはずだ。' },
+  { category: 'idea', title: '指先に残る、押したという証拠',
+    detail: 'Androidは振動、iPhoneは見た目と音で手応えを演出する。音が鳴るのは確定系の操作だけ。日常のタップにまで、騒ぎは持ち込まない。' },
+  { category: 'idea', title: 'カンペを読み上げる、最後の証言',
+    detail: 'カンペ通りに読み上げれば、爆撃要請が通る仕掛け。ただしiPhoneで本当に声を拾えるか。実機という名の現場検証が、先に待っている。' },
+  { category: 'game', title: '発砲できるのは、狙撃手だけ', pinned: true,
+    detail: '狙撃手以外の攻撃力はゼロ。残りの面々は索敵・護衛・メディックとして事件を支える。銃声の主は、最初から絞られている。' },
+  { category: 'game', title: '全員退場、それが事件の幕引き',
+    detail: '基本形の殲滅戦。ただし幕を下ろすのは、本部か、時間制限の時計だけだ。' },
+  { category: 'game', title: '時計が止まるまで、生き残れ',
+    detail: '片チームが制限時間いっぱい生き残れば勝利。追い詰めてくる犯人は、時間そのものだ。' },
+  { category: 'game', title: '小隊長を、目的地まで送り届けよ',
+    detail: '小隊長がVIP。目的地まで護衛する。VIPはHP多めだが、射撃はルールで封じられている。守るべき人物は、撃ち返せない。' },
+  { category: 'game', title: '治療が間に合わなければ、退場',
+    detail: '治療猶予を短く設定する。ケガは、ほぼ退場と同義になる。メディックの到着が、運命の分かれ目だ。' },
+  { category: 'game', title: '火力を持つのは、FOただ一人',
+    detail: 'FOだけが火力。座標指定こそが主戦力になる。事件の鍵は、地図の一点に集まる。' },
+  { category: 'game', title: '上空の目撃者が、すべてを見ている',
+    detail: 'ドローン役の映像だけで敵位置を共有して攻める。情報はTAKマークで味方へ渡す。目撃証言が、作戦を動かす。' },
+  { category: 'game', title: '撃った相手が、味方だったら',
+    detail: 'フレンドリーファイア有効。誤射の恐怖が、全員の指を慎重にする。疑うべきは、目の前の背中だ。' },
+  { category: 'game', title: '機器なき現場、声だけが手がかり',
+    detail: '音声アナウンスだけで回す軽いゲーム。機器なしでも参加できる。残された手がかりは、声だけだ。' },
+  { category: 'game', title: '退場しても、事件は終わらない',
+    detail: '退場したら退出→再参加で満タン復帰。リスポーン制のデスマッチ。倒れたはずの人物が、何度でも現場に戻る。' },
+  { category: 'game', title: '予告なき砲撃は、本部からの招待状',
+    detail: '本部が任意CASを撃ち込む。予告なしの砲撃で陣地が崩れる。黒幕の意図は、誰にも読めない。' },
 ];
 function sanitizeIdea(raw, fallback) {
   const base = fallback || {};
@@ -492,6 +529,22 @@ export class GameRoom {
       const savedIdeas = await state.storage.get('ideas');
       if (Array.isArray(savedIdeas)) {
         this.ideas = savedIdeas.map(x => sanitizeIdea(x)).filter(x => x && x.id);
+        // One-time wording migration: seed cards still carrying
+        // the exact v1 title/detail/category get the new text.
+        // Status/pin are kept; edited or user-added cards are
+        // never touched. Idempotent: after migration the text
+        // no longer matches v1, so restarts change nothing.
+        let migrated = false;
+        IDEA_SEED_V1.forEach((v1, i) => {
+          const card = this.ideas.find(x => x.id === 'seed-' + (i + 1));
+          if (card && card.category === v1.category &&
+              card.title === v1.title && card.detail === v1.detail) {
+            card.title = DEFAULT_IDEAS[i].title;
+            card.detail = DEFAULT_IDEAS[i].detail;
+            migrated = true;
+          }
+        });
+        if (migrated) await state.storage.put('ideas', this.ideas);
       } else {
         const now = Date.now();
         this.ideas = DEFAULT_IDEAS.map((d, i) => sanitizeIdea({
