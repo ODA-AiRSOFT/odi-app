@@ -1253,6 +1253,23 @@ export class GameRoom {
     if (shooter != null) this.shooterMap.delete(shooter);
     this.deviceIds.delete(p.key);
   }
+  // Voluntary leave and HQ kick share this exact path (user
+  // decision): record removed, not retired; rejoining later is a
+  // mid-game join at full HP. The caller broadcasts state after.
+  leaveParticipant(p) {
+    this.droneDownFor(p, 'stop');
+    this.clearHealTokens(p.key);
+    this.clearHealGrace(p);
+    this.dropParticipantIds(p);
+    this.players.delete(p.key);
+    this.dropMapTeam(p.key);
+    this.sendFriendlyUpdates(null);
+    for (const c of this.clients.values()) {
+      if (c.role === 'player' && c.key === p.key) {
+        c.role = null; c.key = null;
+      }
+    }
+  }
 
   // ---- v80 recon drone (Cloudflare Realtime SFU) ----
   // All SFU signaling goes through this DO over the existing
@@ -1903,16 +1920,10 @@ export class GameRoom {
           p.status = st; // same-status no-op / retired -> injured manual move
         }
       } else if (msg.action === 'remove') {
-        this.droneDownFor(p, 'stop');
+        // HQ kick = the player's own leave. 'removed' only drives
+        // the same screen transition as leaving; no notice is shown.
         this.notifyPlayer(p, { type: 'removed' });
-        const pws = this.connOf(p.key);
-        if (pws) { const c = this.clients.get(pws); if (c) { c.role = null; c.key = null; } }
-        this.clearHealTokens(p.key);
-        this.clearHealGrace(p);
-        this.dropParticipantIds(p);
-        this.players.delete(p.key);
-        this.dropMapTeam(p.key);
-        this.sendFriendlyUpdates(null);
+        this.leaveParticipant(p);
       } else {
         return;
       }
@@ -2038,14 +2049,8 @@ export class GameRoom {
     if (msg.type === 'leave') {
       // v123: a participant may leave mid-game (simple rule).
       // Rejoining later is a mid-game join at full HP, by design.
-      this.droneDownFor(me, 'stop');
-      this.clearHealTokens(me.key);
-      this.clearHealGrace(me);
-      this.dropParticipantIds(me);
-      this.players.delete(me.key);
-      this.dropMapTeam(me.key);
-      this.sendFriendlyUpdates(null);
-      conn.role = null; conn.key = null;
+      // HQ kick (admin/remove) runs this same leaveParticipant.
+      this.leaveParticipant(me);
       this.broadcastState();
       // A player leaving (or a stale record being cleaned up) must
       // not end the game; HQ ends it manually (v134).
