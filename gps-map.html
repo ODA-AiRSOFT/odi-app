@@ -246,7 +246,7 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
   <p>© 2026 ODi All Rights Reserved.<br>QRコードは株式会社デンソーウェーブの登録商標です。記載の会社名・製品名は各権利者の商標または登録商標です。<br>また、本アプリは非公式の私的利用向けツールであり、機器メーカーおよび関係各社とは関係ありません。</p>
 </div></div>
 
-<script src="cas-audio.js?v=v152"></script>
+<script src="cas-audio.js?v=v153"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
@@ -324,6 +324,11 @@ let casSettings=null,casActive=null,casSide=null,casMine=false;
 let casTypeSel='drone',casTeamSel='A',casUses={A:0,B:0},casCooldownUntil={A:0,B:0};
 let casFailMsg=''; // last request failure, kept inside the popup
 let casAudio=null,casTick=null;
+// Voice ON/OFF (default OFF on the participant page): the parent
+// page forwards its toggle state; standalone participant map
+// reads the same saved ON flag. HQ map is not gated (the toggle
+// is not shown on HQ, its sound stays as before).
+let voiceOn=HQ||localStorage.getItem('odi-mute')==='0';
 const allies=new Map();    // key -> pos (server-filtered: own team, HQ both)
 const marks=new Map();     // id -> mark (own team, HQ both)
 const casReqs=new Map();   // id -> cas request
@@ -580,6 +585,10 @@ addEventListener('message',ev=>{
   if(!EMBED||ev.origin!==location.origin||!ev.data)return;
   if(ev.data.type==='odi-parent-pos')onParentPos(ev.data.pos);
   else if(ev.data.type==='odi-parent-heading')setCompassHdg(ev.data.heading);
+  else if(ev.data.type==='odi-parent-voice'){
+    voiceOn=!!ev.data.on;
+    if(!voiceOn)casStopSound(); // turning OFF silences a playing approach
+  }
   else if(ev.data.type==='odi-parent-compass'){
     if(ev.data.state==='granted')toast('方位センサーを許可しました');
     else if(ev.data.state==='denied')toast('方位センサーが許可されませんでした');
@@ -870,6 +879,7 @@ $('cassend').addEventListener('click',()=>{
   updateCasPop();});
 function casPlaySound(type,side){
   casStopSound();
+  if(!voiceOn)return; // voice OFF: no CAS approach sound
   const src=window.CAS_SOUNDS&&CAS_SOUNDS[type]&&CAS_SOUNDS[type][side==='enemy'?'enemy':'ally'];
   if(!src)return;
   casAudio=new Audio(src);
@@ -908,7 +918,7 @@ function casOnStart(m){
     (casActive&&casActive.requesterKey===myKey);
   casPlaySound(casActive.type,casSide);
   if(casSide!=='enemy')casShowStepper();
-  else toast('接近音…');
+  else if(voiceOn)toast('接近音…');
   draw();
 }
 function casOnEnd(m,label){
