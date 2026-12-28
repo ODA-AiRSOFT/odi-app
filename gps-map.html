@@ -26,7 +26,7 @@ body.embed{--bedge:calc(160px + env(safe-area-inset-bottom,0px))}
 .btn:active{transform:scale(.96)}
 /* v124: floating UI sits 20px from every edge + safe-area (header
    design rule; in embed mode the participant header is above this map).
-   v114 layout: CAS/マーク bottom-left, compass/mesh/follow right column,
+   v114 layout: CAS/マーク bottom-left, compass/follow right column,
    GPS status top-left, popups fixed to the right side. Both side
    margins reserve the larger safe-area inset (front-camera notch). */
 :root{--edge:calc(20px + max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px)));
@@ -37,7 +37,7 @@ body.embed #b-back{display:none}
 /* Right rail, pattern C (Fluent 2): 4px ramp (4/8px gaps), 8px
    radius, 44px rows. Compass stands alone above the panel at
    ~80px (2x the 40px dial in the pattern mock), centered on the
-   144px panel below it; no degree readout. Mesh / follow / CAS /
+   144px panel below it; no degree readout. Follow / CAS /
    mark are left-aligned rows in one panel; CAS is the only
    orange-filled action. */
 #rightcol{position:fixed;top:var(--tedge);right:var(--edge);width:144px;display:flex;flex-direction:column;
@@ -49,7 +49,12 @@ body.pop-open #rightcol{visibility:hidden}
  padding:0 12px;font-size:15px;font-weight:700;color:#fff;background:transparent;border:none;cursor:pointer;text-align:left;white-space:nowrap}
 #railpanel svg{width:22px;height:22px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #railpanel .raildiv{height:1px;padding:0;background:var(--line);margin:4px 0;cursor:default}
-#meshval{margin-left:auto;color:var(--mut);font-weight:400;font-size:13px}
+/* B案: current auto mesh floats above the scale (bottom-left);
+   no manual mesh control anywhere (zoom decides). */
+#meshnow{position:fixed;left:calc(4px + env(safe-area-inset-left,0px));bottom:calc(var(--bedge) + 34px);z-index:4;display:flex;align-items:center;gap:7px;background:var(--panel);border:1px solid var(--accent);border-radius:999px;padding:7px 12px;font-size:14px;font-weight:700;pointer-events:none}
+#meshnow svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8}
+#meshnow .num{color:var(--accent);font-size:16px}
+#meshnow .auto{background:var(--accent);color:#000;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:800}
 #status{position:fixed;top:var(--tedge);left:var(--edge);z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;white-space:nowrap;max-width:min(46vw,420px);overflow:hidden;text-overflow:ellipsis}
 body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 #status b{color:var(--accent)}
@@ -67,23 +72,19 @@ body:not(.embed) #status{top:calc(var(--tedge) + 62px)}
 #scalebar{height:5px;border-left:2px solid #fff;border-right:2px solid #fff;border-bottom:2px solid #fff;margin-top:2px}
 #attr{position:fixed;left:calc(4px + env(safe-area-inset-left,0px));bottom:calc(var(--bedge) - 16px);z-index:4;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:4px}
 #attr a{color:#ddd}
-/* common part: right-side popup (.pop) for mesh / CAS / mark /
+/* common part: right-side popup (.pop) for CAS / mark /
    CAS stepper. Absolute, not fixed: fixed layers clip at the
    WKWebView layout-viewport bottom (~85% landscape, Bluetooth
-   Browser), which cut the mesh popup's close button off-screen
+   Browser), which cut a popup's close button off-screen
    (v129 report). Normal-flow absolute paints under the browser
    bar like the map canvas. max-height + scroll keep the whole
    popup, close button included, inside the display area. */
 .pop{position:absolute;right:var(--edge);z-index:8;background:rgba(10,10,10,.94);border:1px solid var(--line);border-radius:14px;padding:12px;display:none;max-height:calc(100% - var(--tedge) - var(--bedge));overflow-y:auto}
 .pop.show{display:block}
-#meshpop{top:var(--tedge);width:min(230px,calc(100vw - 24px))}
-#meshpop h3,#caspop h3{margin:0 0 8px;font-size:14px}
+#caspop h3{margin:0 0 8px;font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#1a1a1a;color:#fff;border-radius:999px;padding:7px 11px;font-size:14px;cursor:pointer}
 .chip.on{background:var(--accent);color:#000;border-color:var(--accent)}
-.stepper{display:flex;align-items:center;gap:10px;margin-top:10px}
-.stepper button{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#1a1a1a;color:#fff;font-size:20px}
-.stepper .num{font-size:24px;min-width:64px;text-align:center}
 #caspop{top:var(--tedge);width:min(340px,calc(100vw - 24px))}
 #caspop .coord{font-size:20px;color:var(--accent);word-break:break-all}
 #caspop p{margin:6px 0;color:var(--mut);font-size:12px;line-height:1.5}
@@ -133,12 +134,7 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
    the embed max-height (485 - 20 top - 160 bottom = 305px). */
 @media (max-height:560px){
 .pop{padding:9px}
-#meshpop{top:var(--tedge)}
-#meshpop h3,#caspop h3{margin:0 0 3px;font-size:13px;line-height:1.2}
-#meshpop .chip{padding:5px 9px;font-size:13px}
-#meshpop .stepper{margin-top:6px}
-#meshpop .stepper button{width:34px;height:34px;font-size:18px}
-#meshpop .stepper .num{font-size:20px;min-width:52px}
+#caspop h3{margin:0 0 3px;font-size:13px;line-height:1.2}
 #caspop .coord{font-size:15px;line-height:1.15}
 #caspop p{margin:4px 0;font-size:11px;line-height:1.4}
 .castypes{gap:5px;margin:5px 0}
@@ -196,22 +192,15 @@ body:not(.embed) #gpsbtn{top:calc(var(--tedge) + 108px)}
   </g><path d="M50 30 L55 50 L50 45 L45 50 Z" fill="#ffa500"/></svg>
 </button>
   <div id="railpanel">
-  <button id="meshchip" title="メッシュ間隔" aria-label="メッシュ間隔"><svg><use href="#i-grid"/></svg>メッシュ<span class="num" id="meshval">10m</span></button>
   <button class="on" id="b-follow" title="現在地へ／追従" aria-label="現在地へ／追従"><svg><use href="#i-myloc"/></svg>現在地</button>
   <div class="raildiv" aria-hidden="true"></div>
   <button id="casbtn" title="CAS要請" aria-label="CAS要請"><svg><use href="#i-cas"/></svg>CAS</button>
   <button id="b-mark" title="マーキング" aria-label="マーキング"><svg><use href="#i-pinadd"/></svg>マーク</button>
   </div>
 </div>
+<div id="meshnow"><svg><use href="#i-grid"/></svg>メッシュ<span class="num" id="meshnowval">10m</span><span class="auto">自動</span></div>
 <div id="scale"><span id="scalelab">50 m</span><div id="scalebar"></div></div>
 <div id="attr">出典：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（地理院タイル）</a></div>
-
-<div class="pop" id="meshpop">
-  <h3>メッシュ間隔</h3>
-  <div class="chips" id="meshchips"></div>
-  <div class="stepper"><button id="meshminus" aria-label="1m減らす">−</button><div class="num" id="meshnum">10 m</div><button id="meshplus" aria-label="1m増やす">＋</button></div>
-  <button class="ghost" id="meshclose">閉じる</button>
-</div>
 
 <div class="pop" id="caspop">
   <h3 id="castitle">CAS要請</h3>
@@ -327,7 +316,7 @@ function centerOnAllies(){
 }
 let me=null;               // {lat,lng,acc,heading,speed,ts}
 let compassHdg=null;
-let meshM=Number(localStorage.getItem('odi-map-mesh'))||10;
+let meshM=10; // auto from zoom (updateAutoMesh); no manual setting
 let markMode=false, selected=null; // {kind:'mark'|'ally',id}
 // v108 CAS state (settings/active arrive from the server)
 const CAS_NAMES={drone:'小型ドローン',mortar:'迫撃砲',fighter:'F-15Eエアストライク',gunship:'ガンシップ'};
@@ -408,6 +397,19 @@ function drawTiles(){
   }
 }
 // mesh aligned to UTM easting/northing so it matches the MGRS grid
+// Auto mesh (B案): pinch zoom alone decides the grid interval.
+// Pick the preset whose on-screen spacing is closest to ~56px, so
+// the grid stays readable at every zoom with zero operation.
+const MESH_PRESETS=[1,2,5,10,20,50,100];
+function updateAutoMesh(){
+  const mpp=metersPerPx(center.lat);
+  let best=MESH_PRESETS[0],bd=1e9;
+  for(const m of MESH_PRESETS){
+    const d=Math.abs(Math.log((m/mpp)/56));
+    if(d<bd){bd=d;best=m;}
+  }
+  if(best!==meshM){meshM=best;$('meshnowval').textContent=meshM+'m';}
+}
 function drawMesh(){
   const mpp=metersPerPx(center.lat);
   if(meshM/mpp<7)return; // too dense to read at this zoom
@@ -486,7 +488,7 @@ function draw(){
   }
   ctx.setTransform(DPR,0,0,DPR,0,0);
   ctx.fillStyle='#111';ctx.fillRect(0,0,W,DH);
-  drawTiles();drawMesh();
+  drawTiles();updateAutoMesh();drawMesh();
   if(casActive&&casActive.lat!=null)drawCas(casActive);
   for(const m of marks.values())drawMark(m);
   for(const p of allies.values())if(p.key!==myKey)drawPerson(p,false);
@@ -796,18 +798,6 @@ $('b-back').addEventListener('click',()=>{
 $('b-mark').addEventListener('click',()=>{
   markMode=!markMode;$('b-mark').classList.toggle('on',markMode);
   toast(markMode?'地図をタップしてマークを置く':'マーキングをやめた');});
-function setMesh(m){meshM=clamp(Math.round(m)||1,1,1000);
-  localStorage.setItem('odi-map-mesh',String(meshM));
-  $('meshval').textContent=meshM+'m';$('meshnum').textContent=meshM+' m';
-  document.querySelectorAll('#meshchips .chip').forEach(c=>
-    c.classList.toggle('on',Number(c.dataset.m)===meshM));draw();}
-for(const m of[1,2,5,10,20,50,100]){
-  const b=document.createElement('button');b.className='chip';b.dataset.m=m;b.textContent=m+'m';
-  b.addEventListener('click',()=>setMesh(m));$('meshchips').appendChild(b);}
-$('meshchip').addEventListener('click',()=>$('meshpop').classList.toggle('show'));
-$('meshclose').addEventListener('click',()=>$('meshpop').classList.remove('show'));
-$('meshminus').addEventListener('click',()=>setMesh(meshM-1));
-$('meshplus').addEventListener('click',()=>setMesh(meshM+1));
 // ---- v108 CAS flow: type -> center-pin coordinate -> request ->
 // stepper modal (ally/HQ). Enemy side gets the approach sound only.
 function casCfg(t){return casSettings&&casSettings.types?casSettings.types[t]:null;}
@@ -1012,13 +1002,12 @@ $('s-go').addEventListener('click',()=>{
 document.body.classList.toggle('hq',HQ);
 document.body.classList.toggle('embed',qs.get('embed')==='1');
 // any right-side popup hides the right rail underneath it
-(()=>{const pops=['caspop','meshpop','selinfo','casmodal'].map($);
+(()=>{const pops=['caspop','selinfo','casmodal'].map($);
   const sync=()=>document.body.classList.toggle('pop-open',
     pops.some(el=>el.classList.contains('show')));
   const mo=new MutationObserver(sync);
   pops.forEach(el=>mo.observe(el,{attributes:true,attributeFilter:['class']}));
   sync();})();
-setMesh(meshM);
 resize();
 try{navigator.wakeLock&&navigator.wakeLock.request('screen');}catch(e){}
 if(HQ&&!localStorage.getItem('odi-hq-pass')){showSetup('本部として両チームの位置を見ます。本部パスワードを入力してください。');}
