@@ -398,7 +398,7 @@ export class GameRoom {
     this.playerPassHash = ''; // v70 HQ-set player password (SHA-256 hash only)
     // game-common settings (HQ-editable; applied from the next game start)
     // hp = number of times a player can be recovered by a medic
-    this.settings = { hp: 4, timeLimitMin: 0, healGraceMin: 0, droneMaxUses: 3, droneMaxSec: 60 }; // 0 = unlimited (healGrace / drone limits)
+    this.settings = { hp: 4, timeLimitMin: 0, healGraceMin: 0, droneMaxUses: 3, droneMaxSec: 60, healMode: 'qr' }; // 0 = unlimited (healGrace / drone limits); healMode: 'qr' | 'code' (v154)
     this.rules = { ...this.settings }; // snapshot in effect for current game
     this.roles = DEFAULT_ROLES.map(r => ({ ...r })); // role master (HQ-editable)
     this.teamNames = { A: 'A', B: 'B' }; // display names (HQ-editable)
@@ -410,7 +410,8 @@ export class GameRoom {
     this.endsAt = null; // epoch ms when the current game times out
     this.draw = false;
     this.gameTimer = null;
-    this.healTokens = new Map(); // v49: one-time QR heal tokens
+    this.healTokens = new Map(); // v49: one-time QR heal tokens (+ v154 4-digit code)
+    this.healCodeFails = new Map(); // v154: medic key -> {count, until} code-guess lockout
     this.healTimers = new Map(); // v66: key -> treatment-grace timer
     this.shooterMap = new Map(); // v66: shooterId (team bit incl.) -> player key
     this.deviceIds = new Map(); // v123: player key -> deviceId (kept for mid-game joins)
@@ -463,6 +464,8 @@ export class GameRoom {
             this.settings.droneMaxUses = saved.settings.droneMaxUses;
           if (Number.isFinite(saved.settings.droneMaxSec))
             this.settings.droneMaxSec = saved.settings.droneMaxSec;
+          if (saved.settings.healMode === 'code' || saved.settings.healMode === 'qr')
+            this.settings.healMode = saved.settings.healMode;
           this.rules = { ...this.settings };
         }
         if (saved.friendlyFire !== undefined)
@@ -614,7 +617,8 @@ export class GameRoom {
     this.endReason = g.endReason || null;
     this.endsAt = Number.isFinite(g.endsAt) ? g.endsAt : null;
     this.autoResetAt = Number.isFinite(g.autoResetAt) ? g.autoResetAt : null;
-    if (g.rules) this.rules = { ...this.settings, ...g.rules };
+    if (g.rules) { this.rules = { ...this.settings, ...g.rules };
+      if (this.rules.healMode !== 'code') this.rules.healMode = 'qr'; }
     if (Array.isArray(g.gameRoles) && g.gameRoles.length)
       this.gameRoles = sanitizeRoles(g.gameRoles, this.gameRoles);
     this.players = new Map();
@@ -891,15 +895,26 @@ export class GameRoom {
       if (rec.key === key) this.healTokens.delete(t);
   }
   issueHealToken(player) {
-    // Same injury, same token: re-requests (reconnect, reload) return
-    // the existing token instead of rotating the QR.
+    // Same injury, same token/code: re-requests (reconnect, reload)
+    // return the existing pair instead of rotating the QR / number.
     for (const [t, rec] of this.healTokens)
-      if (rec.key === player.key && !rec.used) return { token: t };
+      if (rec.key === player.key && !rec.used) return { token: t, code: rec.code };
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
     const token = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
-    this.healTokens.set(token, { key: player.key, used: false });
-    return { token };
+    // v154: 4-digit code shown instead of the QR in code mode.
+    // Unique among live codes so entry identifies one injured player.
+    const live = new Set([...this.healTokens.values()]
+      .filter(r => !r.used).map(r => r.code));
+    let code = '';
+    for (let i = 0; i < 200 && !code; i++) {
+      const n = new Uint32Array(1); crypto.getRandomValues(n);
+      const c = String(n[0] % 10000).padStart(4, '0');
+      if (!live.has(c)) code = c;
+    }
+    if (!code) code = '0000';
+    this.healTokens.set(token, { key: player.key, used: false, code });
+    return { token, code };
   }
 
   // v70: public access flags (never the password or its hash)
@@ -1972,6 +1987,10 @@ export class GameRoom {
         this.settings.droneMaxUses = Math.round(clamp(st.droneMaxUses, 0, 99, this.settings.droneMaxUses ?? 3));
       if (st.droneMaxSec !== undefined)
         this.settings.droneMaxSec = Math.round(clamp(st.droneMaxSec, 0, 3600, this.settings.droneMaxSec ?? 60));
+      // v154: medic heal method for the NEXT game (rules snapshot at
+      // start), same handling as the other game-common settings.
+      if (st.healMode === 'code' || st.healMode === 'qr')
+        this.settings.healMode = st.healMode;
       if (msg.casSettings !== undefined) {
         this.casSettings = sanitizeCasSettings(msg.casSettings, this.casSettings);
       }
@@ -2368,8 +2387,9 @@ export class GameRoom {
     // while playing.
     if (msg.type === 'healToken') {
       if (this.gameMode === 'nobt' || this.phase !== 'playing' || !me.inGame || me.status !== 'injured') return;
-      const { token } = this.issueHealToken(me);
-      this.send(ws, { type: 'healToken', token });
+      const { token, code } = this.issueHealToken(me);
+      this.send(ws, { type: 'healToken', token, code,
+        healMode: this.rules.healMode === 'code' ? 'code' : 'qr' });
       return;
     }
 
@@ -2391,10 +2411,31 @@ export class GameRoom {
       } else {
         // v56: target comes from the QR token issuer, not the client.
         // A legacy explicit target must still match the token issuer.
+        // v154: in code mode the 4-digit code identifies the issuer
+        // instead; the method is fixed per game by the rules snapshot.
         if (me.status !== 'alive') { fail('not-alive'); return; }
-        const rec = this.healTokens.get(String(msg.token || ''));
-        if (!rec) { fail('bad-token'); return; }
-        if (rec.used) { fail('used-token'); return; }
+        let rec = null;
+        if (this.rules.healMode === 'code') {
+          const lock = this.healCodeFails.get(me.key);
+          if (lock && lock.until > Date.now()) { fail('code-locked'); return; }
+          const code = String(msg.code || '');
+          if (/^\d{4}$/.test(code))
+            for (const r of this.healTokens.values())
+              if (!r.used && r.code === code) { rec = r; break; }
+          if (!rec) {
+            const cur = (lock && lock.until > Date.now() - 60000)
+              ? lock : { count: 0, until: 0 };
+            cur.count++;
+            if (cur.count >= 5) { cur.count = 0; cur.until = Date.now() + 30000; }
+            this.healCodeFails.set(me.key, cur);
+            fail('bad-code'); return;
+          }
+          this.healCodeFails.delete(me.key);
+        } else {
+          rec = this.healTokens.get(String(msg.token || ''));
+          if (!rec) { fail('bad-token'); return; }
+          if (rec.used) { fail('used-token'); return; }
+        }
         target = this.players.get(rec.key);
         if (!target) { fail('bad-token'); return; }
         if (msg.target && String(msg.target) !== target.key) { fail('wrong-player'); return; }
